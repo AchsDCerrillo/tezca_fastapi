@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: new-repo-hooks-opt-in
+expected_outcome: |
+  The agent installs the kit with --agent-hooks claude,codex, --git-hooks and --codeowners @AchsDCerrillo, checks idempotency, runs ./quality check and reports per-step results; mutation stays non-blocking.

@@ -8,6 +8,10 @@ Isolation: each test runs inside a transaction that is rolled back at the end; t
 get_session dependency is overridden to use that same session, committing/rolling back to a
 SAVEPOINT per request exactly like production commits/rolls back per request.
 
+Unit vs integration: a test that uses the db_session or client fixture is marked `integration`
+automatically. `./quality test` (and CI) run `TEST_SKIP_DB=1 pytest -m "not integration"`, so the unit
+selection never starts Docker or Postgres; integration tests keep running with `make test`.
+
 App modules are imported inside fixtures on purpose: Settings are read at import time, and they
 must see the test database env vars set in pytest_configure first.
 """
@@ -26,9 +30,23 @@ from sqlalchemy.pool import NullPool
 _container: Any = None
 
 
+DB_FIXTURES = {"db_session", "client"}
+
+
+def _skip_db() -> bool:
+    return os.getenv("TEST_SKIP_DB") == "1"
+
+
+@pytest.hookimpl(tryfirst=True)  # before -m "not integration" deselects
+def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
+    for item in items:
+        if DB_FIXTURES & set(getattr(item, "fixturenames", ())):
+            item.add_marker(pytest.mark.integration)
+
+
 def pytest_configure(config: pytest.Config) -> None:
     global _container
-    if os.getenv("TEST_SKIP_DB") == "1":  # pure unit tests only: `TEST_SKIP_DB=1 pytest -m "not integration"`
+    if _skip_db():  # unit tests only: `TEST_SKIP_DB=1 pytest -m "not integration"` (./quality test)
         return
     os.environ["ENVIRONMENT"] = "local"
     if os.getenv("TEST_DATABASE_HOST"):
@@ -56,6 +74,8 @@ def pytest_unconfigure(config: pytest.Config) -> None:
 
 @pytest.fixture
 async def db_session() -> AsyncIterator[AsyncSession]:
+    if _skip_db():
+        pytest.fail("this test needs the database: mark it `integration` (TEST_SKIP_DB=1 is a unit-only run)")
     from app.core.config import settings
 
     engine = create_async_engine(settings.database_url, poolclass=NullPool)

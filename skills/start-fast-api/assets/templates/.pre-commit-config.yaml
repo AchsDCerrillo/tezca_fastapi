@@ -1,4 +1,5 @@
 # pip install -r requirements-dev.txt && pre-commit install
+# Hooks only check, never rewrite files: run `./quality fix` (or `make format`) explicitly.
 # ruff/mypy run from your virtualenv (language: system) so versions always match requirements-dev.txt.
 # Generated Alembic migrations are left exactly as written.
 exclude: ^sql/versions/
@@ -17,12 +18,12 @@ repos:
     hooks:
       - id: ruff-check
         name: ruff check
-        entry: ruff check --fix --force-exclude
+        entry: ruff check --force-exclude
         language: system
         types: [python]
       - id: ruff-format
         name: ruff format
-        entry: ruff format --force-exclude
+        entry: ruff format --check --force-exclude
         language: system
         types: [python]
       - id: mypy

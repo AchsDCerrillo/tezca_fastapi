@@ -1,0 +1,40 @@
+# Tests for the plugin itself: the tezca-quality validators, the installer and the agent hook.
+# GitHub-hosted because this repository is not in the TezcaCode organisation (the tezca-quality
+# runner group only serves organisation repositories).
+name: Plugin tests
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: plugin-tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      matrix:
+        python-version: ["3.11", "3.13"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python-version }}
+      - run: pip install pytest==9.1.1 ruff==0.16.10
+      - run: ruff check .
+      - run: ruff format --check .
+      - run: pytest
+      - name: Installer runs for every agent target (dry run)
+        run: |
+          mkdir -p /tmp/target
+          ./install-skills.sh --scope project --agents codex,gemini,cursor --project-dir /tmp/target --dry-run --yes

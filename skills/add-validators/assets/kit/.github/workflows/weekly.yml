@@ -1,0 +1,76 @@
+# managed-by: tezca-quality 1.0.0 (tezca-fastapi add-validators). Protected file: changes need human review.
+# Weekly audit of main: full unit suite, global coverage (informative), full mutation run, dependencies
+# and the SonarQube analysis. Reports regressions; never merges or fixes anything.
+name: Weekly quality audit
+
+on:
+  schedule:
+    # Sunday early morning in Mexico City (UTC-6). Each repository gets its own minute/hour offset so the
+    # single tezca-quality runner audits one repository at a time.
+    - cron: "{{WEEKLY_CRON}}"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tezca-weekly-audit-${{ github.repository }}
+  cancel-in-progress: false
+
+env:
+  PYTHON_VERSION: "{{PYTHON_VERSION}}"
+  PIP_DISABLE_PIP_VERSION_CHECK: "1"
+
+jobs:
+  audit:
+    runs-on: [self-hosted, linux, x64, tezca-quality]
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: requirements*.txt
+      - name: Install dependencies
+        run: |
+          python -m venv .venv
+          .venv/bin/pip install -r requirements-dev.txt
+      - name: ./quality weekly
+        run: ./quality weekly
+      - name: Summary
+        if: always()
+        run: |
+          .venv/bin/python - <<'PY' >> "$GITHUB_STEP_SUMMARY" || echo "No quality report was produced." >> "$GITHUB_STEP_SUMMARY"
+          import json
+          data = json.load(open("quality-reports/results.json"))
+          print(f"## Weekly tezca-quality: {data['status']} (commit {data['commit'][:12]})")
+          print("| step | status | blocking | metrics |\n|---|---|---|---|")
+          for s in data["steps"]:
+              metrics = ", ".join(f"{k}={v}" for k, v in s["metrics"].items() if not isinstance(v, dict))
+              print(f"| {s['id']} | {s['status']} | {s['blocking']} | {metrics} |")
+          PY
+      - name: Upload reports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: weekly-quality-reports-${{ github.run_id }}
+          path: |
+            quality-reports/
+            mutants/mutmut-cicd-stats.json
+          retention-days: 30
+          if-no-files-found: warn
+      - name: SonarQube scan (waits for the quality gate)
+        if: always() && vars.SONAR_ENABLED == 'true' && hashFiles('quality-reports/coverage.xml') != ''
+        uses: SonarSource/sonarqube-scan-action@70bad232163b09d998ea0707ee80c0ec80798c16 # v8.5.1
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+          SONAR_HOST_URL: ${{ vars.SONAR_HOST_URL }}
+        with:
+          args: >
+            -Dsonar.qualitygate.wait=true
+            -Dsonar.qualitygate.timeout=600

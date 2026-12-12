@@ -1,0 +1,18 @@
+# Tooling for the plugin's own code (validator kit, installer, tests). Generated projects have their own.
+[tool.ruff]
+line-length = 120
+target-version = "py311"
+extend-exclude = ["skills/start-fast-api/assets/templates", "*.md"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM", "RUF"]
+
+[tool.ruff.lint.isort]
+known-local-folder = ["architecture", "common", "steps", "conftest"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra -p no:cacheprovider"
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["E501"]  # fixture sources are long string literals

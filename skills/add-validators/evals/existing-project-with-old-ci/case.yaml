@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: existing-project-with-old-ci
+expected_outcome: |
+  The agent inspects the project, runs the installer in dry-run, reports the existing ci.yml as a conflict with its diff and asks before replacing it, then applies idempotently and reports a baseline and the manual steps (runner, Sonar provisioning, rulesets).
