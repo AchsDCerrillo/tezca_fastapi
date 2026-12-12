@@ -45,5 +45,6 @@ Follow `datasource.md`:
 
 ## Step 5: Verify and report
 - **Import check:** `python -c "import app.<feature>.<feature>_datasource"`.
-- **Optional quick test:** for HTTP datasources, offer a small test using `httpx.MockTransport`.
+- **Unit test:** for HTTP datasources, a small test using `httpx.MockTransport` (it covers the new lines for the diff-coverage gate).
+- **Quality gate:** `./quality check`. External SDKs belong in datasources or `app/core` only (FAST-ARCH-010). Fix failures with the `validate-quality` skill.
 - **Report:** methods added, settings/env keys to fill in, and which repository methods use them.

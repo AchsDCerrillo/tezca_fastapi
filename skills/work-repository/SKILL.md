@@ -43,5 +43,6 @@ Follow `repository.md`:
 ## Step 4: Wire and verify
 - **Factory:** make sure `build_<feature>_service` (if it exists) constructs the repository with the new constructor arguments.
 - **Import check:** `python -c "import app.<feature>.<feature>_repository"`.
-- **Tests:** new repository methods are covered through the API tests (they run real SQL); new DAO statements get a DAO test (`testing.md`). Run `pytest tests/<feature path> -q`.
+- **Tests:** new repository methods are covered through the API tests (they run real SQL); new DAO statements get a DAO test, and repository logic beyond one statement can get a mocked-session unit test (`testing.md`). Run `pytest tests/<feature path> -q`.
+- **Quality gate:** `./quality check` (FAST-ARCH-005: flush, never commit; FAST-ARCH-006: no service/router imports). Fix failures with the `validate-quality` skill.
 - **Report:** methods added/changed, DAO statements added, and which service methods could use them. Suggest `work-service` to expose them.

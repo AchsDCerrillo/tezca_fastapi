@@ -11,6 +11,7 @@ and grown by the other skills always looks the same.
 4. Naming conventions
 5. Code style
 6. Detecting an existing project
+7. Quality gate
 
 ## 1. Project tree
 
@@ -23,9 +24,20 @@ and grown by the other skills always looks the same.
 ├── pyproject.toml             # ruff, mypy, pytest config
 ├── .pre-commit-config.yaml
 ├── Makefile                   # make install|lint|format|typecheck|test|check|run|migrate|up
-├── .github/workflows/
-│   ├── ci.yml                 # PRs/main: lint, mypy, tests, docker build
-│   └── release.yml            # on release: ci.yml -> build & push image -> commit tag to compose
+├── quality                    # ./quality check|ci|weekly|... (the quality gate, see quality.md)
+├── quality.toml               # gate policy: thresholds, timeouts, protected files (protected)
+├── quality-baseline.json      # accepted legacy violations, only when approved (protected)
+├── tools/quality/             # validator code (managed by add-validators, protected)
+├── sonar-project.properties   # SonarQube (main + weekly only)
+├── AGENTS.md                  # quality contract block for agents
+├── .github/
+│   ├── CODEOWNERS             # owners of the protected quality policy
+│   ├── dependabot.yml         # weekly pip + github-actions updates
+│   └── workflows/
+│       ├── ci.yml             # PRs/main on the tezca-quality runner: ./quality ci, required check quality-gate
+│       ├── weekly.yml         # Sunday audit of main: full coverage + mutation + Sonar
+│       ├── integration.yml    # manual: API tests against Postgres + docker build
+│       └── release.yml        # on release: verify SHA passed quality-gate -> build & push image -> commit tag to compose
 ├── Dockerfile                 # ARG APP_ENV (set per release) -> ENVIRONMENT
 ├── docker-compose.yml         # local dev stack (build from source)
 ├── docker-compose.prod.yml    # deployment: image line marked "# release-image" (updated by release.yml)
@@ -36,8 +48,8 @@ and grown by the other skills always looks the same.
 ├── scripts/entrypoint.sh      # optional migrations, then uvicorn
 ├── worker.py                  # only if background jobs (ARQ) were added
 ├── tests/
-│   ├── conftest.py            # test DB (testcontainers or TEST_DATABASE_*), db_session, client
-│   └── <feature path>/        # mirrors app/: test_<feature>_dao.py, _service.py, _api.py
+│   ├── conftest.py            # test DB (testcontainers or TEST_DATABASE_*), db_session, client; DB tests auto-marked integration
+│   └── <feature path>/        # mirrors app/: test_<feature>_dao.py, _service.py, _router.py (unit), _api.py (integration)
 ├── sql/                       # Alembic environment = every database change lives here
 │   ├── env.py
 │   ├── script.py.mako
@@ -129,7 +141,7 @@ Clients switch on `code`; `detail` is for humans.
 - Use `datetime.now(timezone.utc)`, never `datetime.utcnow()` (deprecated).
 - Put imports at the top of the module, not inside functions. The exception is cycle-breaking `TYPE_CHECKING` imports.
 - Keep comments short and only where the *why* is not obvious.
-- Code must pass `make lint typecheck` (ruff + mypy, configured in `pyproject.toml`). Run `make format` after generating files.
+- Code must pass `./quality check` (ruff, mypy, the layer rules below as FAST-ARCH ids, unit tests, coverage of changed lines, mutation, policy). Run `./quality fix` after generating files. Projects without the gate use `make lint typecheck`.
 
 ## 6. Detecting an existing project
 
@@ -147,3 +159,13 @@ raising `HTTPException`, no `tests/`), tell
 the user what you found and ask whether to adapt the project or to follow its
 existing pattern for this change. Don't silently refactor code the user didn't
 ask about.
+
+## 7. Quality gate
+
+The rules in this file are executable. `./quality architecture` checks §2 on the AST of every module and reports
+each violation with a rule id, file and line (FAST-ARCH-001..014: router → service → repository → dao/datasource,
+no session outside repositories, no commits in repositories, core never imports features, SDKs only in datasources
+or core, routers registered only in `app_router.py`, no import cycles, file naming). `./quality check` adds lint,
+types, unit tests, coverage of changed lines and mutation testing. The full catalogue, the commands and the
+protection model are in `quality.md`. New projects get the gate from `start-fast-api`; existing ones from
+`add-validators`. When a rule and a real need collide, fix the layering; only a human may change the policy.

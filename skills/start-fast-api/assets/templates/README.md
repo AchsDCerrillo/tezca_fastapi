@@ -15,7 +15,8 @@ app/app_router.py       every feature router is registered here
 app/core/               config, database, base models, exceptions + error handlers, logging, integrations
 app/<feature>/          model/ (db + domain), dao, datasource, repository, service, router
 sql/                    Alembic environment + versions/ (all schema changes)
-tests/                  pytest: dao (no DB), service (mocked repos), api (real DB)
+tests/                  pytest unit: dao, service (mocked repos), router mapping · integration: api (real DB)
+quality, tools/quality/ the quality gate (./quality check), configured in quality.toml
 ```
 Request flow: `router → service → repository → dao / datasource → database / external`.
 
@@ -44,16 +45,17 @@ ENVIRONMENT=dev uvicorn main:app --reload   # http://localhost:8000/docs
 
 ## Development
 ```bash
-make install      # dev dependencies + pre-commit hook (ruff, mypy on every commit)
-make format       # ruff fix + format
+make install      # dev dependencies + git hooks (quick checks on commit, ./quality check before push)
+make format       # ruff fix + format (explicit; hooks never rewrite files)
 make lint         # ruff check + format check
 make typecheck    # mypy
 make test         # pytest: unit + API tests against a throwaway Postgres (needs Docker)
-make check        # lint + typecheck + test
+make check        # ./quality check: the full quality gate, same as CI
 ```
-- **Tests:** tests live in `tests/`, mirroring `app/`. The run applies the Alembic migrations to a fresh database, and each test is rolled back.
-- **Without Docker:** set `TEST_DATABASE_HOST/PORT/USER/PASSWORD/NAME` to use an existing database. `TEST_SKIP_DB=1 pytest -m "not integration"` runs only the unit tests.
-- **CI:** `.github/workflows/ci.yml` runs lint, type-check, tests and a Docker build on every PR and on pushes to `main`.
+- **Quality gate:** `./quality check` runs ruff, format, mypy, the architecture rules (FAST-ARCH-xxx), import contracts, unit tests without Docker, coverage of changed lines (80%), mutation testing on changed functions, and dependency/policy checks. Reports go to `quality-reports/`. `./quality --help` lists every command.
+- **Tests:** tests live in `tests/`, mirroring `app/`. Unit tests need no database; tests that use `db_session`/`client` are marked `integration` automatically, apply the Alembic migrations to a fresh database and roll back each test.
+- **Without Docker:** set `TEST_DATABASE_HOST/PORT/USER/PASSWORD/NAME` to use an existing database, or run `./quality test` for the unit tests only.
+- **CI:** `.github/workflows/ci.yml` runs `./quality ci` on every PR and push to `main` (required check `quality-gate`) on the `tezca-quality` runner; `weekly.yml` audits `main` every Sunday; `integration.yml` (manual) runs the API tests and a Docker build.
 
 ## Error format
 Every error response has the same shape:
@@ -84,7 +86,7 @@ Always review the generated file in `sql/versions/` before applying it.
 
 ## Releases (CI/CD)
 Publishing a GitHub release runs `.github/workflows/release.yml`:
-1. lint + type-check + tests (the same gate as `ci.yml`);
+1. check that the tagged commit is on `main` and passed `quality-gate` (no image without a green gate);
 2. build the image and push `{{IMAGE_REPOSITORY}}:<tag>`, plus `:latest` (prod) or `:dev` (dev);
 3. write the new tag into `docker-compose.<env>.yml` and commit it to the default branch.
 

@@ -11,7 +11,8 @@ Owns the data shape: tables (`model_db`), their API mirror (`model_domain`), the
 - `models.md`: model_db and model_domain rules, enum gotchas, `model/__init__.py`, registry;
 - `dao.md`: the DAO builds statements only (the repository executes them);
 - `migrations.md`: the Alembic workflow and the review checklist;
-- `architecture.md`: naming and tree.
+- `architecture.md`: naming and tree;
+- `quality.md`: FAST-ARCH-004 (DAOs never touch a session) and the other gates the change must pass.
 
 ## Step 1: Understand the change (ask, don't infer)
 
@@ -47,7 +48,7 @@ Follow `migrations.md`.
 ## Step 4: Test
 - **DAO tests:** add or extend `tests/<feature path>/test_<feature>_dao.py` with one test per new or changed statement (`testing.md`).
 - **Run:** `pytest tests/<feature path> -q`. The test run applies all migrations to a fresh database, so a broken migration fails here too.
-- **Lint and types:** `make lint typecheck`.
+- **Quality gate:** `./quality check` (DAO statement tests count as unit tests for coverage and mutation). Fix failures with the `validate-quality` skill. Without `./quality`, use `make lint typecheck`.
 
 ## Step 5: Report
 List:

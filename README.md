@@ -2,7 +2,7 @@
 
 A Claude Code plugin (also installable in Codex, OpenCode, Gemini CLI, Antigravity, Copilot and Cursor) that scaffolds and grows FastAPI projects with one consistent, tested, deployable architecture.
 
-**Version:** 0.2.0 · **Stack:** FastAPI · async SQLAlchemy 2 · Alembic · Pydantic v2 · pytest · Docker · GitHub Actions
+**Version:** 0.3.0 · **Stack:** FastAPI · async SQLAlchemy 2 · Alembic · Pydantic v2 · pytest · Docker · GitHub Actions · tezca-quality (ruff, mypy, import-linter, pytest-cov, mutmut, SonarQube)
 
 ```
 router → service → repository → dao / datasource → database / external services
@@ -12,11 +12,11 @@ router → service → repository → dao / datasource → database / external s
 - **A layered project with enforced boundaries.** The DAO builds queries, the repository executes them, the service holds business logic, and the router only maps HTTP.
 - **Migrations that run themselves.** Alembic lives in `sql/`, and a `migrate` compose service applies pending migrations before the API starts.
 - **One error format.** Services raise domain exceptions (`NotFoundError`, `ConflictError`, `BusinessRuleError`, …). Every error reaches clients as `{"detail", "code", "request_id"}`.
-- **Tests in every feature.** Query tests (no database), service tests with mocked repositories, and API tests against a real Postgres, with the migrations applied and a rollback per test.
-- **A quality gate.** ruff, mypy, pre-commit and `make check`, run locally and in CI.
+- **Tests in every feature.** Unit tests without a database (query tests, service tests with mocked repositories, router mapping tests with the service mocked) and API tests against a real Postgres, with the migrations applied and a rollback per test.
+- **An enforced quality gate (tezca-quality).** `./quality check` turns the architecture into rule ids (`FAST-ARCH-001` … with file and line), and runs ruff, mypy, import contracts, unit tests without Docker, coverage of the changed lines (80%), mutation testing on the changed functions, and dependency/policy checks. Agents run it before they finish (Claude Code/Codex Stop hook, max two correction rounds), git runs it before every push, and CI runs it on every PR on the `tezca-quality` self-hosted runner, with `quality-gate` as the required check. Weekly audits, Dependabot and SonarQube (main + weekly) complete it. See `references/quality.md`.
 - **CI/CD.**
-  - **On every PR:** lint, types and tests.
-  - **On every GitHub release:** the tests run, then the image is built and pushed to your registry (Docker Hub, GHCR, ECR or another), and the new tag is committed into `docker-compose.<env>.yml`.
+  - **On every PR:** `./quality ci` (the whole gate) and the `quality-gate` check.
+  - **On every GitHub release:** the tagged commit must be on `main` with a green `quality-gate`; then the image is built and pushed to your registry (Docker Hub, GHCR, ECR or another), and the new tag is committed into `docker-compose.<env>.yml`.
 - **Integrations on demand:** S3, R2, CloudFront, Redis, background jobs (ARQ), payments, JWT auth, Cognito, Secrets Manager, email, or any SDK.
 
 ## Quick start
@@ -24,7 +24,8 @@ router → service → repository → dao / datasource → database / external s
 ```
 /tezca-fastapi:start-fast-api        # new project: core, Docker, CI/CD, tests, README
 /tezca-fastapi:add-new-feature       # "add products with name, price, status; CRUD at /products"
-make check                           # ruff + mypy + pytest
+/tezca-fastapi:add-validators        # existing project: install or update the quality gate
+./quality check                      # the full gate (same as make check and CI)
 docker compose up --build            # db -> migrate -> api on http://localhost:8000/docs
 gh release create v0.1.0 --generate-notes   # tests -> build & push image -> compose updated
 ```
@@ -118,14 +119,17 @@ Re-run the script after pulling plugin updates.
 
 | Skill | What it does |
 |---|---|
-| `/tezca-fastapi:start-fast-api` | **New project** (or bring an existing one up to standard): `app/core` (settings, async engine, base models, domain exceptions + error handlers, JSON logging, request-id middleware), `app/app_router.py`, Alembic in `sql/`, pytest harness, ruff/mypy/pre-commit/Makefile, GitHub Actions CI/CD, Dockerfile, docker-compose (db → migrate → api) plus prod/dev deployment compose files, `.env` files, README, and any integrations you choose. PostgreSQL by default; MySQL and SQLite are supported. |
+| `/tezca-fastapi:start-fast-api` | **New project** (or bring an existing one up to standard): `app/core` (settings, async engine, base models, domain exceptions + error handlers, JSON logging, request-id middleware), `app/app_router.py`, Alembic in `sql/`, pytest harness, ruff/mypy/pre-commit/Makefile, the tezca-quality gate (on by default, through the `add-validators` installer), GitHub Actions CI/CD, Dockerfile, docker-compose (db → migrate → api) plus prod/dev deployment compose files, `.env` files, README, and any integrations you choose. PostgreSQL by default; MySQL and SQLite are supported. |
 | `/tezca-fastapi:add-new-feature` | **A whole feature:** models (db + domain), migration, DAO, optional datasource, repository, service, router, registration, optional background jobs, and passing tests. Finishes partially built features without breaking them. |
 | `/tezca-fastapi:add-core` | **A reusable client in `app/core`:** S3, R2, CloudFront, Redis, background jobs (ARQ worker + cron), payments (Stripe or another provider), JWT security, Cognito, Secrets Manager, email, shared HTTP client, or any other SDK. |
 | `/tezca-fastapi:work-dao` | **Tables and columns:** SQLAlchemy models, Pydantic mirror, DAO statements, Alembic migration (autogenerate → review → apply), DAO tests. |
 | `/tezca-fastapi:work-datastore` | **A feature datasource** over a core client or a 3rd-party API, with errors that map to 502. |
 | `/tezca-fastapi:work-repository` | **Repository methods** that execute DAO statements and combine datasource/core calls; they return SQLAlchemy models. |
 | `/tezca-fastapi:work-service` | **Business logic + endpoint:** `(request: Request, body: Model) -> Response`, raising domain exceptions, with `build_`/`get_` factories, tests, and a route registered in `app_router.py`. |
-| `/tezca-fastapi:work-tests` | **Tests:** DAO statement tests (no DB), service unit tests with mocked repositories, API tests against a real Postgres (testcontainers locally, a service container in CI). Sets up the harness if it's missing. |
+| `/tezca-fastapi:work-tests` | **Tests:** DAO statement tests (no DB), service unit tests with mocked repositories, router mapping tests with the service mocked (no DB), API tests against a real Postgres (testcontainers locally, the manual `integration.yml` in CI). Sets up the harness if it's missing. |
+| `/tezca-fastapi:add-validators` | **Quality gate for an existing project** (new projects get it from `start-fast-api`): `./quality` + `tools/quality/`, `quality.toml`, CI/weekly/integration workflows, Dependabot, Sonar config, CODEOWNERS, `AGENTS.md` block, opt-in agent and git hooks, merged `pyproject`/`requirements-dev`/`Makefile` settings. Dry run first, idempotent, never regenerates the app or lowers a gate; measures a baseline before anything blocks. |
+| `/tezca-fastapi:validate-quality` | **Run and fix the gate:** `./quality check`, read findings by rule id/file/line, fix code or tests (never the policy), at most two correction rounds, then report what still fails. |
+| `/tezca-fastapi:validate-tests` | **Make the test gates pass for real:** failing unit tests, coverage of changed lines, surviving mutants (boundaries, exact values, error codes), without Docker and without weakening tests. |
 
 The skills also trigger from plain requests ("add an orders module", "connect redis", "add a phone column to users", "write tests for the payments service").
 
@@ -135,8 +139,12 @@ The skills also trigger from plain requests ("add an orders module", "connect re
 main.py  alembic.ini  requirements.txt  requirements-dev.txt  pyproject.toml  Makefile
 Dockerfile  docker-compose.yml  docker-compose.prod.yml  docker-compose.dev.yml
 .env.example  .pre-commit-config.yaml  README.md  scripts/entrypoint.sh  worker.py (if ARQ)
-.github/workflows/ci.yml       PRs + main: ruff, mypy, pytest, docker build
-.github/workflows/release.yml  on release: ci.yml -> build & push image -> commit tag to compose
+quality  quality.toml  tools/quality/  sonar-project.properties  AGENTS.md   the quality gate
+.github/workflows/ci.yml       PRs + main (tezca-quality runner): ./quality ci, required check quality-gate
+.github/workflows/weekly.yml   Sunday audit of main: full coverage + mutation + Sonar
+.github/workflows/integration.yml  manual: API tests against Postgres + docker build
+.github/workflows/release.yml  on release: verify SHA passed quality-gate -> build & push image -> commit tag to compose
+.github/dependabot.yml  .github/CODEOWNERS
 sql/                     env.py, script.py.mako, versions/   (Alembic, async)
 app/app_router.py        every feature router is registered here
 app/core/                config.py database.py models.py model_registry.py logging.py middleware.py
@@ -151,7 +159,7 @@ app/<feature>/
   <feature>_jobs.py                 background jobs (optional)
   <feature>_router.py               HTTP only
 tests/conftest.py                   throwaway Postgres + migrations, db_session, client
-tests/<feature>/                    test_<feature>_dao.py, _service.py, _api.py
+tests/<feature>/                    test_<feature>_dao.py, _service.py, _router.py (unit), _api.py (integration)
 ```
 
 ## Conventions at a glance
@@ -172,7 +180,9 @@ tests/<feature>/                    test_<feature>_dao.py, _service.py, _api.py
 - **HTTP:** one per request (`get_session`); repositories only flush.
 - **Jobs and scripts:** use `async with session_scope() as session:` with `build_<feature>_service(session)`, so they reuse the same business logic.
 
-**Tests:** `make test` starts Postgres with testcontainers (needs Docker), runs all migrations, and rolls back each test. Without Docker, set `TEST_DATABASE_*`, or run the unit tests only with `TEST_SKIP_DB=1 pytest -m "not integration"`.
+**Tests:** `make test` starts Postgres with testcontainers (needs Docker), runs all migrations, and rolls back each test. Without Docker, set `TEST_DATABASE_*`, or run the unit tests only with `./quality test`. Tests that use `db_session`/`client` are marked `integration` automatically.
+
+**Quality gate:** `./quality check` locally, `./quality ci --base <sha>` in CI, `./quality weekly` on Sundays. Findings carry rule ids (`references/quality.md`), reports land in `quality-reports/results.json`. Policy files (`quality.toml`, `tools/quality/`, workflows, baseline, CODEOWNERS) change only with human review.
 
 **Migrations:** `make migration m="add products"` → review the file in `sql/versions/` → `make migrate`. Every `docker compose up --build` applies pending migrations through the `migrate` service. Single-container deploys use `RUN_MIGRATIONS=true`.
 
@@ -206,17 +216,28 @@ If `main` is protected, also add `RELEASE_BOT_TOKEN`, so the workflow can commit
 ```
 .claude-plugin/plugin.json, marketplace.json
 references/               shared conventions every skill reads:
-                          architecture, models, dao, datasource, repository, service, router,
+                          architecture, quality, models, dao, datasource, repository, service, router,
                           migrations, testing, background_jobs, integrations/*
 skills/<skill>/SKILL.md   workflows
 skills/start-fast-api/assets/templates/   the files copied into new projects
 skills/start-fast-api/references/         databases.md, ci.md (registry blocks, release flow)
+skills/add-validators/scripts/            install_validators.py (idempotent installer, --dry-run)
+skills/add-validators/assets/kit/         ./quality wrapper, tools/quality/, quality.toml, workflows, Dependabot, Sonar, CODEOWNERS
+tests/                    tests of the validators and the installer (pytest, no network)
 install-skills.sh         installs into Claude (marketplace) and other agents
 ```
 
-To change a convention, edit it in `references/`; every skill picks it up. Bump `version` in `.claude-plugin/plugin.json` and `marketplace.json` when you publish changes.
+To change a convention, edit it in `references/`; every skill picks it up. When a convention becomes a check, add the rule to `tools/quality/architecture.py` in the kit, a fixture in `tests/test_architecture.py`, and the catalogue in `references/quality.md`. Run the plugin's own checks with `pip install pytest ruff && ruff check . && pytest`. Bump `version` in `.claude-plugin/plugin.json` and `marketplace.json` when you publish changes.
 
 ## Changelog
+
+**0.3.0**
+- **Quality gate (tezca-quality):** `./quality` wrapper with `quick`, `architecture`, `test`, `coverage`, `mutation`, `snapshots`, `dependencies`, `policy`, `check`, `ci`, `weekly`, `fix`, `baseline`; JSON reports with PASS/FAIL/NOT_APPLICABLE/UNAVAILABLE per step.
+- **Architecture as rules:** FAST-ARCH-001..014 on the AST (layers by file name, nested features, factory wiring allowed) + an import-linter contract; baseline for legacy debt.
+- **Tests:** unit selection without Docker (`integration` auto-marked), router mapping tests, diff coverage (80% of changed lines), mutmut on changed functions (60%, non-blocking until approved).
+- **Hooks:** Claude Code and Codex SessionStart/Stop (max two correction rounds), pre-commit quick and pre-push check without silent autoformat.
+- **CI:** `ci.yml` on `[self-hosted, linux, x64, tezca-quality]` with an aggregate `quality-gate`, `weekly.yml`, manual `integration.yml`, Dependabot, Sonar on main, actions pinned to SHAs; `release.yml` verifies the tagged SHA passed the gate.
+- **Skills:** new `add-validators`, `validate-quality`, `validate-tests`; `start-fast-api` installs the gate by default; the feature, layer and test skills finish with `./quality check`.
 
 **0.2.0**
 - **Errors:** domain exceptions and one JSON error format. 500 responses keep `X-Request-ID` and are logged once.

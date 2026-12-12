@@ -1,0 +1,52 @@
+# tezca-quality policy (protected: changes need human review, see CODEOWNERS).
+# Managed by tezca-fastapi add-validators. Agents must not edit this file to make a check pass.
+schema_version = 1
+profile = "backend"            # Tezca gate: Backend (coverage 80% / duplication <= 3% on new code)
+source_dir = "app"
+tests_dir = "tests"
+reports_dir = "quality-reports"
+
+[base]
+# Branch used to compute the merge-base for diff coverage, changed-scope mutation and policy checks.
+default_branch = "main"
+
+[timeouts]                     # seconds per step; a timeout is a failure, never a pass
+lint = 300
+typecheck = 600
+architecture = 300
+test = 900
+mutation = 1800
+dependencies = 300
+
+[coverage]
+diff_threshold = 80.0          # % of changed executable lines covered by unit tests (blocking)
+global_threshold = 80.0        # informative only (weekly)
+blocking = true
+
+[mutation]
+threshold = 60.0               # killed / (killed + survived + no tests)
+blocking = false               # measure first; flip to true only after the baseline is approved
+max_children = 2               # keep the runner (4 CPU / 5 GB) responsive
+process_isolation = "fork"     # use "forkserver" if forked workers crash (macOS, grpc, gevent)
+
+[architecture]
+baseline = "quality-baseline.json"
+# Third-party SDKs that only datasource and core modules may import (FAST-ARCH-010).
+external_sdks = ["boto3", "aioboto3", "botocore", "redis", "stripe", "httpx", "requests", "aiohttp", "jwt", "arq", "sendgrid"]
+# Extra module names allowed inside a feature folder besides the standard layer files (FAST-ARCH-013).
+allowed_feature_modules = ["__init__", "constants", "enums", "types", "exceptions", "utils"]
+
+[policy]
+# Files whose change needs human approval (FAST-POL-001). CI accepts them only with the
+# "quality-policy-approved" label; locally set QUALITY_POLICY_APPROVED=1 after a human approves.
+protected = [
+  "quality", "quality.toml", "quality-baseline.json", "tools/quality/**",
+  ".github/workflows/**", ".github/CODEOWNERS", ".github/dependabot.yml",
+  "sonar-project.properties", ".pre-commit-config.yaml",
+  "pyproject.toml", "tests/conftest.py",
+]
+
+[sonar]
+project_key = "{{SONAR_PROJECT_KEY}}"
+quality_gate = "Tezca Backend"
+quality_profile = "Tezca Python"

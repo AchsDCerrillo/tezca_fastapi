@@ -1,12 +1,16 @@
 # Testing
 
-Every feature ships with tests at three levels. Each level catches a different class of bug, and together they run in a few seconds.
+Every feature ships with **unit tests** (no database, no Docker) and **integration tests** (real database). Each level catches a different class of bug. The quality gate (`./quality check`, CI) runs only the unit levels, measures the coverage of the lines you changed (80%) and runs mutation testing on the functions you changed, so the unit levels have to carry the business logic and the HTTP mapping on their own.
 
 | Level | File | Needs DB | Catches |
 |---|---|---|---|
 | DAO | `tests/<feature path>/test_<feature>_dao.py` | no | wrong filters, missing `where`, bad ordering/pagination |
-| Service | `tests/<feature path>/test_<feature>_service.py` | no | business rules, error mapping (which exception for which case) |
-| API | `tests/<feature path>/test_<feature>_api.py` | yes | wiring, validation, status codes, error body, real SQL, migrations |
+| Service | `tests/<feature path>/test_<feature>_service.py` | no | business rules, error mapping (which exception for which case), boundaries |
+| Router mapping | `tests/<feature path>/test_<feature>_router.py` | no | status codes, request/response mapping, validation and error bodies, with the service mocked |
+| Repository (optional) | `tests/<feature path>/test_<feature>_repository.py` | no | the right statement executed, flush not commit, `None` handling |
+| API (integration) | `tests/<feature path>/test_<feature>_api.py` | yes | wiring, real SQL, constraints, migrations |
+
+**Unit vs integration:** a test that uses the `db_session` or `client` fixture is marked `integration` automatically by `tests/conftest.py` (you can also mark it explicitly). `TEST_SKIP_DB=1 pytest -m "not integration"` (what `./quality test` runs) never starts Docker or Postgres; `make test` runs everything. Integration tests are optional in CI (`integration.yml`, manual) but keep them: they are the only proof of real SQL and migrations. Don't fake real SQL in a unit test.
 
 `<feature path>` mirrors `app/`. For example, `app/project/api_key` → `tests/project/api_key/`. Add an empty `__init__.py` in each test folder so same-named modules in different features don't collide.
 
@@ -17,7 +21,7 @@ Every feature ships with tests at three levels. Each level catches a different c
   - **`db_session` fixture:** an `AsyncSession` inside a transaction that is rolled back after each test, so tests never see each other's data.
   - **`client` fixture:** an `httpx.AsyncClient` over the app, with `get_session` overridden to use `db_session`. Each request commits or rolls back to a SAVEPOINT, just as production commits or rolls back per request.
 - **`pyproject.toml`:** pytest-asyncio is in `auto` mode with a session event loop, so `async def test_...` just works. No decorator is needed.
-- **Running tests:** `make test` / `pytest`. `TEST_SKIP_DB=1 pytest -m "not integration"` runs only the unit tests, without Docker.
+- **Running tests:** `make test` / `pytest` runs both levels. `./quality test` (or `TEST_SKIP_DB=1 pytest -m "not integration"`) runs only the unit tests, without Docker; `./quality coverage` and `./quality mutation` add the coverage and mutation gates (see `quality.md`).
 
 ## DAO tests (no database)
 
@@ -111,6 +115,88 @@ async def test_get_missing_product_raises_not_found(repo: AsyncMock) -> None:
         await ProductService(repo).get_product(REQUEST, uuid.uuid4())
 ```
 **What to cover:** one test per business rule and per error branch. A `SimpleNamespace` with the response fields is enough to stand in for an ORM row in `model_validate`, because the response models use `from_attributes=True`.
+
+## Router mapping tests (no database)
+
+Override the feature's service dependency with an `AsyncMock(spec=Service)` and call the real app through `httpx.ASGITransport`. Nothing touches the database: the engine is created lazily and the lifespan does not run. These tests cover router lines for the diff-coverage gate and pin the HTTP contract (status, body mapping, validation errors, the standard error body).
+
+```python
+import uuid
+from collections.abc import AsyncIterator
+from unittest.mock import AsyncMock
+
+import httpx
+import pytest
+
+from app.core.exceptions import NotFoundError
+from app.product.product_service import ProductService, get_product_service
+from main import app
+
+
+@pytest.fixture
+def service() -> AsyncMock:
+    return AsyncMock(spec=ProductService)
+
+
+@pytest.fixture
+async def api(service: AsyncMock) -> AsyncIterator[httpx.AsyncClient]:
+    app.dependency_overrides[get_product_service] = lambda: service
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:
+        yield client
+    app.dependency_overrides.clear()
+
+
+async def test_get_missing_product_returns_standard_404(api: httpx.AsyncClient, service: AsyncMock) -> None:
+    service.get_product.side_effect = NotFoundError("Product not found")
+
+    response = await api.get(f"/products/{uuid.uuid4()}")
+
+    assert response.status_code == 404
+    assert response.json()["code"] == "not_found"
+
+
+async def test_create_validates_body(api: httpx.AsyncClient, service: AsyncMock) -> None:
+    response = await api.post("/products", json={"name": "", "price": "-1"})
+
+    assert response.status_code == 422
+    assert response.json()["code"] == "validation_error"
+    service.create_product.assert_not_awaited()
+```
+Name the fixture something other than `client`: `client` is the database-backed fixture and would mark the test `integration`.
+
+## Repository tests with a mocked session (optional, no database)
+
+Useful when a repository combines several statements or a datasource. Assert *which* statement was executed and that the repository flushes but never commits; leave real SQL behaviour to the API tests.
+
+```python
+import uuid
+from unittest.mock import AsyncMock, MagicMock
+
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.product.product_dao import ProductDao
+from app.product.product_repository import ProductRepository
+
+
+async def test_get_by_id_executes_the_dao_statement() -> None:
+    session = AsyncMock(spec=AsyncSession)
+    session.execute.return_value = MagicMock(scalar_one_or_none=MagicMock(return_value=None))
+    dao = MagicMock(spec=ProductDao)
+
+    product_id = uuid.uuid4()
+
+    assert await ProductRepository(session, dao).get_by_id(product_id) is None
+    dao.select_by_id.assert_called_once_with(product_id)
+    session.commit.assert_not_awaited()
+```
+
+## Tests that survive mutation testing
+
+Mutation testing (mutmut) changes your code (`>=` → `>`, `+` → `-`, a constant, a returned field) and checks that some unit test fails. A test that only calls a function, or only checks the status code, lets those changes survive. For each business rule, assert:
+- the **boundary** (exactly at the limit, and one past it);
+- the **exact value** the rule promises (totals, flags, defaults), not just "truthy";
+- the **exception type and its `code`** for each error branch;
+- the **fields** of the returned model that the rule computes.
 
 ## API tests (real database)
 
