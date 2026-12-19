@@ -15,26 +15,46 @@ import json
 import os
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 MAX_ROUNDS = int(os.environ.get("QUALITY_HOOK_MAX_ROUNDS", "2"))
 TIMEOUT = int(os.environ.get("QUALITY_HOOK_TIMEOUT", "900"))
-RELEVANT = (
-    "app/",
-    "tests/",
+# The hook's own budget for ./quality check; the hook entry's timeout is larger (960 s) so the hook can
+# still report a timeout itself instead of being killed silently.
+FIXED_RELEVANT = (
     "main.py",
     "worker.py",
     "sql/",
-    "pyproject.toml",
+    "quality",
     "quality.toml",
-    "requirements",
-    ".github/",
-    "tools/quality/",
-    ".importlinter",
     "quality-baseline.json",
+    "tools/quality/",
+    ".github/",
+    ":(glob)requirements*.txt",
+    ":(glob)*.toml",
+    ":(glob)*.ini",
+    ":(glob)*.cfg",
+    ".coveragerc",
+    ".importlinter",
     "sonar-project.properties",
+    ".claude/settings.json",
+    ".codex/",
 )
+
+
+def relevant_paths() -> tuple[str, ...]:
+    """Pathspecs whose changes mean the gate must run: source and tests folders from quality.toml + config."""
+    source, tests = "app", "tests"
+    try:
+        with (ROOT / "quality.toml").open("rb") as fh:
+            data = tomllib.load(fh)
+        source, tests = str(data.get("source_dir", source)), str(data.get("tests_dir", tests))
+    except (OSError, tomllib.TOMLDecodeError):
+        pass
+    return (f"{source}/", f"{tests}/", *FIXED_RELEVANT)
+
 
 CONTEXT = """This project enforces the Tezca quality contract (tezca-quality).
 - Layers: router -> service -> repository -> dao/datasource. Rule ids FAST-ARCH-001..014 (references/quality.md in
@@ -76,8 +96,9 @@ def fingerprint() -> str:
     """Hash of HEAD + every relevant tracked change + relevant untracked files' content."""
     digest = hashlib.sha256()
     digest.update(git("rev-parse", "HEAD").encode())
-    digest.update(git("diff", "HEAD", "--no-color", "--", *RELEVANT).encode())
-    for rel in sorted(filter(None, git("ls-files", "--others", "--exclude-standard", "--", *RELEVANT).splitlines())):
+    relevant = relevant_paths()
+    digest.update(git("diff", "HEAD", "--no-color", "--no-ext-diff", "--", *relevant).encode())
+    for rel in sorted(filter(None, git("ls-files", "--others", "--exclude-standard", "--", *relevant).splitlines())):
         path = ROOT / rel
         digest.update(rel.encode())
         if path.is_file():
@@ -95,7 +116,9 @@ def read_input() -> dict:
 def session_start(payload: dict) -> int:
     state = load_state()
     sessions = state.setdefault("sessions", {})
-    sessions[str(payload.get("session_id", "default"))] = {"start": fingerprint(), "rounds": 0}
+    # SessionStart also fires on resume/compact: keep the original starting point, or the agent's own
+    # changes would become the new "unchanged" state and the Stop hook would skip the check.
+    sessions.setdefault(str(payload.get("session_id", "default")), {"start": fingerprint(), "rounds": 0})
     # keep the file small
     state["sessions"] = dict(list(sessions.items())[-20:])
     save_state(state)

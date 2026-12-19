@@ -12,6 +12,7 @@ from __future__ import annotations
 import ast
 import hashlib
 import json
+from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -330,12 +331,27 @@ def fingerprint(finding: Finding) -> str:
     return hashlib.sha256(raw.encode()).hexdigest()[:16]
 
 
-def load_baseline(cfg: Config) -> set[str]:
+def load_baseline(cfg: Config) -> Counter[str]:
+    """Accepted occurrences per fingerprint. Two identical violations in one file are two entries, so a third
+    occurrence (new code repeating an accepted mistake) is still reported."""
     path = cfg.root / str(cfg.get("architecture.baseline", "quality-baseline.json"))
     if not path.exists():
-        return set()
+        return Counter()
     data = json.loads(path.read_text())
-    return {item["fingerprint"] for item in data.get("architecture", [])}
+    return Counter(item["fingerprint"] for item in data.get("architecture", []))
+
+
+def new_violations(findings: list[Finding], baseline: Counter[str]) -> list[Finding]:
+    """Findings beyond the accepted count of their fingerprint."""
+    remaining = Counter(baseline)
+    new = []
+    for finding in findings:
+        fp = fingerprint(finding)
+        if remaining[fp] > 0:
+            remaining[fp] -= 1
+        else:
+            new.append(finding)
+    return new
 
 
 def write_baseline(cfg: Config, findings: list[Finding]) -> Path:

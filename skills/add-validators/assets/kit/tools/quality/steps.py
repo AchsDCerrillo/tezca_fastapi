@@ -13,6 +13,7 @@ from pathlib import Path
 
 import architecture
 from common import (
+    DIFF_PREFIXES,
     FAIL,
     NOT_APPLICABLE,
     PASS,
@@ -36,11 +37,12 @@ def _unavailable(step_id: str, tool: str, why: str, blocking: bool = True) -> St
     return StepResult(step_id, tool, UNAVAILABLE, blocking=blocking, evidence=why)
 
 
-def _timeout(step_id: str, tool: str, seconds: int, output: str) -> StepResult:
+def _timeout(step_id: str, tool: str, seconds: int, output: str, blocking: bool = True) -> StepResult:
     return StepResult(
         step_id,
         tool,
         FAIL,
+        blocking=blocking,
         evidence=f"timed out after {seconds}s (a timeout is reported as a failure, not a pass)\n{output[-2000:]}",
         findings=[Finding("FAST-INFRA-001", f"{tool} timed out after {seconds}s")],
     )
@@ -168,7 +170,7 @@ def arch(cfg: Config) -> StepResult:
     start = time.monotonic()
     findings = architecture.check(cfg)
     baseline = architecture.load_baseline(cfg)
-    new = [f for f in findings if architecture.fingerprint(f) not in baseline]
+    new = architecture.new_violations(findings, baseline)
     known = len(findings) - len(new)
     return StepResult(
         "architecture",
@@ -483,8 +485,19 @@ def mutation(cfg: Config, base: str | None, include_worktree: bool, full: bool) 
     res = run(cmd, cfg.root, timeout, env=env)
     version = tool_version([exe, "--version"], cfg.root)
     if res.timed_out:
-        return _timeout("mutation", "mutmut", timeout, res.output)
-    if (res.code != 0 and "failed to collect stats" in res.output) or ("clean" in res.output.lower() and res.code != 0):
+        return _timeout("mutation", "mutmut", timeout, res.output, blocking)
+    if res.code != 0:
+        if patterns and "nothing matches" in res.output:
+            # mutmut's only valid non-zero exit: the changed functions produced no mutants.
+            return StepResult(
+                "mutation",
+                "mutmut",
+                NOT_APPLICABLE,
+                blocking=blocking,
+                version=version,
+                scope=scope,
+                evidence="the changed functions produced no mutants (reported as N/A, not as 100%)",
+            )
         return StepResult(
             "mutation",
             "mutmut",
@@ -492,9 +505,9 @@ def mutation(cfg: Config, base: str | None, include_worktree: bool, full: bool) 
             blocking=blocking,
             version=version,
             scope=scope,
-            evidence="mutmut could not run the unit tests cleanly (infrastructure failure, "
-            "not counted as killed mutants)\n" + res.output[-2500:],
-            findings=[Finding("FAST-MUT-003", "mutation run failed before testing mutants")],
+            evidence=f"mutmut exited with code {res.code} (infrastructure failure, not counted as killed "
+            "mutants; results in mutants/ may be from an earlier run)\n" + res.output[-2500:],
+            findings=[Finding("FAST-MUT-003", f"mutation run failed (exit {res.code})")],
         )
     counts, survivors = _read_mutmut_meta(mutants_dir, patterns)
     killed, survived, no_tests = counts["killed"], counts["survived"], counts["no tests"]
@@ -685,6 +698,8 @@ def policy(cfg: Config, base: str | None, include_worktree: bool) -> StepResult:
             "diff",
             "-U0",
             "--no-color",
+            "--no-ext-diff",
+            *DIFF_PREFIXES,
             base,
             *([] if include_worktree else ["HEAD"]),
             "--",

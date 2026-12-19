@@ -82,6 +82,9 @@ Run the checks and read the result before calling the setup done:
 - Next step: `/tezca-fastapi:validate-quality` is what agents use to run and fix the checks from now on.
 
 ## Re-running
-The installer is idempotent: managed files (`managed-by: tezca-quality`, `tools/quality/`, `quality`) update
-in place, marked blocks are replaced, and `quality.toml` is never overwritten because it holds approved policy.
-After a plugin update, run Step 2 again and show the diff of managed files before applying.
+The installer is idempotent. It records a sha256 of every managed file in
+`tools/quality/install-manifest.json`: a managed file that still matches the manifest updates in place, one
+that someone edited since the install is a CONFLICT (show the diff; overwrite only with `--replace PATH`).
+Marked blocks (CODEOWNERS, `.pre-commit-config.yaml`) are replaced, lines outside them are kept, and
+`quality.toml` is never overwritten because it holds approved policy. After a plugin update, run Step 2 again
+and show the diff of managed files before applying.

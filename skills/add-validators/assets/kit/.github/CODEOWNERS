@@ -12,3 +12,11 @@
 /tests/conftest.py            {{CODEOWNERS}}
 /.claude/settings.json        {{CODEOWNERS}}
 /.codex/                      {{CODEOWNERS}}
+/ruff.toml                    {{CODEOWNERS}}
+/.ruff.toml                   {{CODEOWNERS}}
+/mypy.ini                     {{CODEOWNERS}}
+/pytest.ini                   {{CODEOWNERS}}
+/setup.cfg                    {{CODEOWNERS}}
+/tox.ini                      {{CODEOWNERS}}
+/.coveragerc                  {{CODEOWNERS}}
+/.importlinter                {{CODEOWNERS}}

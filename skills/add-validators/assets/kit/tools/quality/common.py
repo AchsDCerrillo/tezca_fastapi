@@ -180,14 +180,25 @@ def is_dirty(root: Path) -> bool:
     return bool(status)
 
 
+class BaseError(Exception):
+    """An explicit base (--base / QUALITY_BASE) that git cannot resolve."""
+
+
 def resolve_base(root: Path, cfg: Config, explicit: str | None) -> str | None:
-    """Merge-base SHA to diff against. Explicit --base / QUALITY_BASE wins; then origin/<default>, then <default>."""
-    candidates = [explicit or os.environ.get("QUALITY_BASE")]
+    """Merge-base SHA to diff against.
+
+    An explicit --base / QUALITY_BASE must resolve, or BaseError is raised: silently falling back to
+    origin/<default> would compare HEAD with itself on main and pass every diff-based check.
+    Without an explicit base: origin/<default>, then <default>, else None (whole files count).
+    """
+    explicit = explicit or os.environ.get("QUALITY_BASE")
+    if explicit:
+        sha = git(root, "merge-base", "HEAD", explicit)
+        if not sha:
+            raise BaseError(f"base '{explicit}' cannot be resolved in this clone (fetch more history?)")
+        return sha
     branch = str(cfg.get("base.default_branch", "main"))
-    candidates += [f"origin/{branch}", branch]
-    for ref in candidates:
-        if not ref:
-            continue
+    for ref in (f"origin/{branch}", branch):
         sha = git(root, "merge-base", "HEAD", ref)
         if sha:
             return sha
@@ -217,6 +228,9 @@ def staged_files(root: Path) -> list[str]:
     return sorted(filter(None, out.splitlines()))
 
 
+# Fixed prefixes: diff.noprefix / diff.mnemonicPrefix in the user's git config would otherwise change "+++ b/".
+DIFF_PREFIXES = ("--src-prefix=a/", "--dst-prefix=b/")
+
 _HUNK = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,(\d+))? @@")
 
 
@@ -228,7 +242,7 @@ def changed_lines(root: Path, base: str | None, prefix: str, include_worktree: b
             rel = path.relative_to(root).as_posix()
             result[rel] = set(range(1, len(path.read_text(errors="replace").splitlines()) + 1))
         return result
-    args = ["diff", "-U0", "--no-color", "--no-ext-diff", base]
+    args = ["diff", "-U0", "--no-color", "--no-ext-diff", *DIFF_PREFIXES, base]
     if not include_worktree:
         args.append("HEAD")
     diff = git(root, *args, "--", prefix) or ""

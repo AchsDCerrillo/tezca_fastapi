@@ -43,7 +43,12 @@ protected = [
   "quality", "quality.toml", "quality-baseline.json", "tools/quality/**",
   ".github/workflows/**", ".github/CODEOWNERS", ".github/dependabot.yml",
   "sonar-project.properties", ".pre-commit-config.yaml",
-  "pyproject.toml", "tests/conftest.py",
+  "pyproject.toml", "tests/conftest.py", "**/conftest.py",
+  # tool configs that take precedence over pyproject.toml
+  "ruff.toml", ".ruff.toml", "**/ruff.toml", "**/.ruff.toml",
+  "mypy.ini", ".mypy.ini", "pytest.ini", ".pytest.ini", "setup.cfg", "tox.ini", ".coveragerc", ".importlinter",
+  # agent hooks
+  ".claude/settings.json", ".codex/**",
 ]
 
 [sonar]

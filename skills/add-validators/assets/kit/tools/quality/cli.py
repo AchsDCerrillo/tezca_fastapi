@@ -38,6 +38,7 @@ from common import (
     PASS,
     QUALITY_VERSION,
     UNAVAILABLE,
+    BaseError,
     Config,
     StepResult,
     git,
@@ -210,7 +211,11 @@ def main(argv: list[str] | None = None) -> int:
             file=sys.stderr,
         )
         return 1
-    base = resolve_base(root, cfg, args.base)
+    try:
+        base = resolve_base(root, cfg, args.base)
+    except BaseError as exc:
+        print(f"quality: {exc}", file=sys.stderr)
+        return 2
     started = time.monotonic()
     print(f"tezca-quality {QUALITY_VERSION} | {args.command} | base {base[:12] if base else 'none'}", flush=True)
     results = plan(cfg, args, base)

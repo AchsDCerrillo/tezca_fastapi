@@ -37,7 +37,7 @@ UNAVAILABLE), 2 (usage) or 3 (another run holds this worktree's lock).
 | `dependencies` | Pins, duplicates, `-r requirements.txt`, Dependabot coverage, `pip check`. |
 | `policy` | Protected policy files changed, test files deleted, new skip/xfail/no-cover. |
 | `check [--pre-push]` | Everything above for the local change. Agents run this before they finish. |
-| `ci --base SHA` | Same as `check` for a PR or a main commit. Never fixes code. |
+| `ci --base SHA` | Same as `check` for a PR or a main commit. Never fixes code. A `--base` (or `QUALITY_BASE`) that does not resolve exits 2. |
 | `weekly` | Full suite on main: global coverage (informative), full mutation run, dependencies. |
 | `fix` | Explicit autofix (`ruff check --fix` + `ruff format`). Never part of a verify run. |
 | `baseline` | Records the current architecture violations in `quality-baseline.json` (protected; needs review). |
@@ -137,7 +137,13 @@ not run). UNAVAILABLE on a blocking step fails the run. Evidence is redacted (to
 
 Protected (list in `quality.toml` → `[policy] protected`): `quality`, `quality.toml`, `quality-baseline.json`,
 `tools/quality/**`, `.github/**`, `sonar-project.properties`, `.pre-commit-config.yaml`, `pyproject.toml`,
-`tests/conftest.py`. Agents fix code and tests; they never change these to get green.
+every `conftest.py`, the alternative tool configs (`ruff.toml`/`.ruff.toml` anywhere, `mypy.ini`, `pytest.ini`,
+`setup.cfg`, `tox.ini`, `.coveragerc`, `.importlinter`) and the agent hooks (`.claude/settings.json`,
+`.codex/**`). Agents fix code and tests; they never change these to get green. The baseline counts each
+fingerprint, so a second copy of a baselined violation is a new violation.
+
+In CI the approval is the `quality-policy-approved` label: on a pull request it is read from the event, and on
+a push to `main` the job looks up the merged PR of that commit (`pull-requests: read`) and checks its labels.
 
 Enforcement layers, from weakest to strongest:
 1. `./quality policy` (local and CI): fails on protected changes unless approved.
@@ -187,8 +193,22 @@ for an existing project add it before the build job (and `needs: verify-sha` on 
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
           git merge-base --is-ancestor "$SHA" "origin/$DEFAULT_BRANCH" || { echo "::error::$SHA is not on $DEFAULT_BRANCH"; exit 1; }
-          conclusion=$(gh api "repos/$GITHUB_REPOSITORY/commits/$SHA/check-runs?check_name=quality-gate" --jq '[.check_runs[] | .conclusion] | first // "missing"')
-          [ "$conclusion" = "success" ] || { echo "::error::quality-gate on $SHA is '$conclusion'"; exit 1; }
+          # A previous release's own commit ([skip ci], so no quality-gate) only rewrites "# release-image"
+          # lines in docker-compose.<env>.yml. Check what it changed, not its message, and verify its parent.
+          checked="$SHA"
+          for _ in $(seq 1 20); do
+            files=$(git diff-tree --no-commit-id --name-only -r "$checked")
+            parents=$(git rev-list --parents -n 1 "$checked" | wc -w)
+            other=$(git diff -U0 "$checked^" "$checked" -- 'docker-compose.*.yml' 2>/dev/null | grep -E '^[+-] ' | grep -v 'release-image' || true)
+            if [ "$parents" -eq 2 ] && [ -n "$files" ] && ! echo "$files" | grep -qvE '^docker-compose\.(dev|prod)\.yml$' && [ -z "$other" ]; then
+              echo "$checked only updates release image tags; checking its parent"
+              checked=$(git rev-parse "$checked^")
+            else
+              break
+            fi
+          done
+          conclusion=$(gh api "repos/$GITHUB_REPOSITORY/commits/$checked/check-runs?check_name=quality-gate" --jq '[.check_runs[] | .conclusion] | first // "missing"')
+          [ "$conclusion" = "success" ] || { echo "::error::quality-gate on $checked is '$conclusion'"; exit 1; }
 ```
 
 Protect release tags with a tag ruleset and production with a GitHub environment that needs approval. Never

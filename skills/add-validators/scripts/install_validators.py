@@ -38,6 +38,7 @@ KIT = Path(__file__).resolve().parent.parent / "assets" / "kit"
 MARKER = "managed-by: tezca-quality"
 QUALITY_PINS = {"pytest-cov": "7.1.0", "import-linter": "2.17", "mutmut": "3.10.0"}
 BASE_PINS = {"pytest": "9.1.1", "ruff": "0.16.10", "mypy": "2.4.0"}
+MANIFEST = "tools/quality/install-manifest.json"
 BLOCK_START, BLOCK_END = "<!-- tezca-quality:start -->", "<!-- tezca-quality:end -->"
 
 KIT_FILES = [  # (kit path, project path, needs --codeowners)
@@ -135,6 +136,21 @@ class Plan:
         self.actions.append(Action(*args, **kwargs))
 
 
+# ---------------------------------------------------------------- manifest
+
+
+def sha256(text: str) -> str:
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+def load_manifest(root: Path) -> dict[str, str]:
+    path = root / MANIFEST
+    try:
+        return dict(json.loads(path.read_text()).get("files", {}))
+    except (OSError, ValueError):
+        return {}
+
+
 # ---------------------------------------------------------------- detection
 
 
@@ -161,6 +177,46 @@ def weekly_cron(name: str) -> str:
 # ---------------------------------------------------------------- merges
 
 
+def _append_to_list(text: str, table: str, key: str, values: list[str]) -> str:
+    """Append string values to `key = [...]` inside [table], single-line or multi-line, keeping comments."""
+    header = re.search(rf"(?m)^\[{re.escape(table)}\]\s*$", text)
+    if not header:
+        return text
+    end = re.search(r"(?m)^\[", text[header.end() :])
+    section_end = header.end() + end.start() if end else len(text)
+    section = text[header.end() : section_end]
+    match = re.search(rf"(?ms)^({re.escape(key)}\s*=\s*\[)(.*?)(\])", section)
+    if not match:
+        return text
+    inner = match.group(2)
+    items = ", ".join(f'"{v}"' for v in values)
+    if "\n" not in inner:
+        body = inner.rstrip(", ")
+        new_inner = f"{body}, {items}" if body.strip() else items
+    else:
+        lines = inner.rstrip().split("\n")
+        # The last value line needs a trailing comma before any comment on it.
+        for idx in range(len(lines) - 1, -1, -1):
+            code = lines[idx].split("#", 1)[0].rstrip()
+            if code.strip():
+                if not code.endswith(","):
+                    comment = lines[idx][len(lines[idx].split("#", 1)[0]) :]
+                    lines[idx] = code + "," + (" " + comment if comment else "")
+                break
+        indent = re.match(r"\s*", lines[-1] if lines[-1].strip() else "    ").group(0) or "    "
+        new_inner = "\n".join(lines) + "".join(f'\n{indent}"{v}",' for v in values) + "\n"
+    new_section = section[: match.start(2)] + new_inner + section[match.end(2) :]
+    return text[: header.end()] + new_section + text[section_end:]
+
+
+RUFF_CODES = ["T201", "DTZ003", "TID252"]
+
+
+def _ruff_codes_missing(lint: dict) -> list[str]:
+    have = set(lint.get("select", [])) | set(lint.get("extend-select", []))
+    return [c for c in RUFF_CODES if c not in have and c[:3] not in have and c[:1] not in have and "ALL" not in have]
+
+
 def merge_pyproject(text: str, src: str, plan_notes: list[str]) -> str:
     data = tomllib.loads(text) if text.strip() else {}
     out = text
@@ -171,18 +227,7 @@ def merge_pyproject(text: str, src: str, plan_notes: list[str]) -> str:
         excl = ruff.get("extend-exclude")
         needed = [p for p in ("tools/quality", "mutants") if p not in (excl or [])]
         if needed and excl is not None:
-            out = re.sub(
-                r"(?m)^(extend-exclude\s*=\s*\[)(.*?)(\])",
-                lambda m: (
-                    m.group(1)
-                    + m.group(2).rstrip(", ")
-                    + (", " if m.group(2).strip() else "")
-                    + ", ".join(f'"{p}"' for p in needed)
-                    + m.group(3)
-                ),
-                out,
-                count=1,
-            )
+            out = _append_to_list(out, "tool.ruff", "extend-exclude", needed)
         elif needed:
             out = re.sub(
                 r"(?m)^\[tool\.ruff\]\s*$",
@@ -191,23 +236,10 @@ def merge_pyproject(text: str, src: str, plan_notes: list[str]) -> str:
                 count=1,
             )
         lint = ruff.get("lint", {})
-        codes = ["T201", "DTZ003", "TID252"]
-        have = set(lint.get("select", [])) | set(lint.get("extend-select", []))
-        missing = [c for c in codes if c not in have and c[:3] not in have and c[:1] not in have]
+        missing = _ruff_codes_missing(lint)
         if missing:
             if "extend-select" in lint:
-                out = re.sub(
-                    r"(?m)^(extend-select\s*=\s*\[)(.*?)(\])",
-                    lambda m: (
-                        m.group(1)
-                        + m.group(2).rstrip(", ")
-                        + (", " if m.group(2).strip() else "")
-                        + ", ".join(f'"{c}"' for c in missing)
-                        + m.group(3)
-                    ),
-                    out,
-                    count=1,
-                )
+                out = _append_to_list(out, "tool.ruff.lint", "extend-select", missing)
             elif "lint" in ruff:
                 out = re.sub(
                     r"(?m)^\[tool\.ruff\.lint\]\s*$",
@@ -232,7 +264,26 @@ def merge_pyproject(text: str, src: str, plan_notes: list[str]) -> str:
                 plan_notes.append(f"kept your existing [{dotted}]; compare it with the tezca-quality defaults")
             continue
         out = out.rstrip("\n") + "\n\n" + block.format(src=src)
-    return out if out.endswith("\n") else out + "\n"
+    out = out if out.endswith("\n") else out + "\n"
+    _verify_pyproject(out)
+    return out
+
+
+def _verify_pyproject(text: str) -> None:
+    """Re-read the merged file: a merge that did not land is a CONFLICT, never a silent no-op."""
+    data = tomllib.loads(text)
+    ruff = data.get("tool", {}).get("ruff")
+    if ruff is None:
+        return
+    excl = set(ruff.get("extend-exclude", [])) | set(ruff.get("exclude", []))
+    missing = [p for p in ("tools/quality", "mutants") if p not in excl]
+    codes = _ruff_codes_missing(ruff.get("lint", {}))
+    if missing or codes:
+        raise ValueError(
+            "could not merge the ruff settings automatically (add "
+            + ", ".join([*(f"extend-exclude {m}" for m in missing), *(f"extend-select {c}" for c in codes)])
+            + " to pyproject.toml by hand)"
+        )
 
 
 def merge_requirements(text: str) -> str:
@@ -292,6 +343,11 @@ def merge_agents(text: str) -> str:
 def merge_codeowners(text: str, kit_text: str) -> str:
     body = "\n".join(line for line in kit_text.splitlines() if line and not line.startswith("#"))
     block = f"# {BLOCK_START}\n{body}\n# {BLOCK_END}\n"
+    if not text.strip():
+        return (
+            "# Quality policy owners are managed between the tezca-quality markers; add your own lines outside.\n"
+            + block
+        )
     if BLOCK_START in text:
         return re.sub(r"# " + re.escape(BLOCK_START) + r".*?" + re.escape(BLOCK_END) + r"\n?", block, text, flags=re.S)
     return text.rstrip("\n") + "\n\n" + block
@@ -304,7 +360,8 @@ def hook_entries(provider: str) -> dict:
         cmd = 'python3 "$(git rev-parse --show-toplevel)/tools/quality/agent_hook.py"'
     return {
         "SessionStart": [{"hooks": [{"type": "command", "command": f"{cmd} session-start", "timeout": 30}]}],
-        "Stop": [{"hooks": [{"type": "command", "command": f"{cmd} stop", "timeout": 900}]}],
+        # Larger than the hook's own 900 s budget for ./quality check, so the hook can still answer on a timeout.
+        "Stop": [{"hooks": [{"type": "command", "command": f"{cmd} stop", "timeout": 960}]}],
     }
 
 
@@ -313,7 +370,12 @@ def merge_hooks_json(text: str, provider: str) -> str:
     hooks = data.setdefault("hooks", {})
     for event, groups in hook_entries(provider).items():
         existing = hooks.setdefault(event, [])
-        if any("tools/quality/agent_hook.py" in h.get("command", "") for g in existing for h in g.get("hooks", [])):
+        ours = [
+            h for g in existing for h in g.get("hooks", []) if "tools/quality/agent_hook.py" in h.get("command", "")
+        ]
+        if ours:
+            for hook in ours:  # keep the user's entry, refresh the values the kit owns
+                hook["timeout"] = groups[0]["hooks"][0]["timeout"]
             continue
         existing.extend(groups)
     return json.dumps(data, indent=2) + "\n"
@@ -345,6 +407,8 @@ def build_plan(root: Path, args: argparse.Namespace) -> Plan:
             "with the user before enforcing FAST-ARCH rules; record exceptions in the baseline",
         )
 
+    manifest = load_manifest(root)
+    installed: dict[str, str] = {}
     for kit_rel, rel, needs_owner in KIT_FILES:
         kit_text = (KIT / kit_rel).read_text()
         rendered = re.sub(r"\{\{([A-Z_]+)\}\}", lambda m: values.get(m.group(1), m.group(0)), kit_text)
@@ -357,24 +421,43 @@ def build_plan(root: Path, args: argparse.Namespace) -> Plan:
         if needs_owner and not args.codeowners:
             plan.add(rel, "SKIP", "no --codeowners given: ask the user who reviews policy changes")
             continue
+        if rel == ".github/CODEOWNERS":
+            # Always a marked block, so owners the team adds per folder survive every reinstall.
+            current = dest.read_text() if dest.exists() else ""
+            merged = merge_codeowners(current, rendered)
+            kind = "UNCHANGED" if merged == current else ("UPDATE" if current else "CREATE")
+            plan.add(rel, kind, "managed block", merged, current or None)
+            continue
         if not dest.exists():
             plan.add(rel, "CREATE", "", rendered, None, mode)
+            if kit_rel != "quality.toml":  # approved policy, never tracked or replaced
+                installed[rel] = sha256(rendered)
             continue
         current = dest.read_text()
-        if rel == ".github/CODEOWNERS" and MARKER not in current:
-            merged = merge_codeowners(current, rendered)
-            plan.add(rel, "UNCHANGED" if merged == current else "UPDATE", "managed block", merged, current)
-            continue
         if kit_rel == "quality.toml":
             # quality.toml holds approved policy (thresholds, blocking flags): never overwrite it.
             plan.add(rel, "UNCHANGED", "" if current == rendered else "approved policy kept as is")
             continue
+        recorded = manifest.get(rel)
         if current == rendered:
             plan.add(rel, "UNCHANGED")
-        elif MARKER in current or rel.startswith("tools/quality/") or rel == "quality":
+            installed[rel] = sha256(rendered)
+        elif recorded and recorded == sha256(current):
+            # Exactly what the kit installed last time: safe to update.
             plan.add(rel, "UPDATE", "managed file", rendered, current, mode)
+            installed[rel] = sha256(rendered)
         elif rel in args.replace:
-            plan.add(rel, "UPDATE", "replacing an unmanaged file (approved with --replace)", rendered, current, mode)
+            plan.add(rel, "UPDATE", "replacing a changed file (approved with --replace)", rendered, current, mode)
+            installed[rel] = sha256(rendered)
+        elif MARKER in current or rel.startswith("tools/quality/") or rel == "quality":
+            plan.add(
+                rel,
+                "CONFLICT",
+                "changed since tezca-quality installed it (a team edit or a Dependabot update): show the diff to "
+                f"the user; rerun with --replace {rel} if they approve",
+                rendered,
+                current,
+            )
         else:
             plan.add(
                 rel,
@@ -384,6 +467,25 @@ def build_plan(root: Path, args: argparse.Namespace) -> Plan:
                 rendered,
                 current,
             )
+
+    # Record what the kit wrote, so the next run can tell its own files from files the team changed.
+    if installed:
+        manifest_text = (
+            json.dumps(
+                {
+                    "comment": "sha256 of each file as tezca-quality installed it (managed)",
+                    "files": dict(sorted(installed.items())),
+                },
+                indent=2,
+            )
+            + "\n"
+        )
+        dest = root / MANIFEST
+        current_manifest = dest.read_text() if dest.exists() else None
+        if current_manifest == manifest_text:
+            plan.add(MANIFEST, "UNCHANGED")
+        else:
+            plan.add(MANIFEST, "UPDATE" if current_manifest else "CREATE", "", manifest_text, current_manifest)
 
     # merged files
     merges = [
@@ -412,7 +514,7 @@ def build_plan(root: Path, args: argparse.Namespace) -> Plan:
         try:
             merged = fn(current)
         except (ValueError, tomllib.TOMLDecodeError) as exc:
-            plan.add(rel, "CONFLICT", f"could not parse: {exc}")
+            plan.add(rel, "CONFLICT", str(exc))
             continue
         if merged == current:
             plan.add(rel, "UNCHANGED")

@@ -27,6 +27,9 @@ jobs:
     if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: [self-hosted, linux, x64, tezca-quality]
     timeout-minutes: 45
+    permissions:
+      contents: read
+      pull-requests: read # read the merged PR's labels on push (policy approval)
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -50,9 +53,38 @@ jobs:
           base="${PR_BASE:-$PUSH_BEFORE}"
           if [ -z "$base" ] || [ "$base" = "0000000000000000000000000000000000000000" ]; then base="$(git rev-parse HEAD~1 2>/dev/null || true)"; fi
           echo "sha=$base" >> "$GITHUB_OUTPUT"
+      - name: Policy approval (quality-policy-approved label)
+        id: approval
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          PR_LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
+          SHA: ${{ github.sha }}
+        # On a pull request the label is read from the event. On a push to main the event has no PR, so the
+        # label of the merged PR that produced this commit carries the human approval onto main.
+        run: |
+          .venv/bin/python - <<'PY' >> "$GITHUB_OUTPUT"
+          import json, os, urllib.request
+          event = os.environ["EVENT"]
+          approved = False
+          if event == "pull_request":
+              approved = "quality-policy-approved" in json.loads(os.environ.get("PR_LABELS") or "[]")
+          elif event == "push":
+              url = f"{os.environ['GITHUB_API_URL']}/repos/{os.environ['GITHUB_REPOSITORY']}/commits/{os.environ['SHA']}/pulls"
+              req = urllib.request.Request(url, headers={"Authorization": f"Bearer {os.environ['GITHUB_TOKEN']}",
+                                                         "Accept": "application/vnd.github+json"})
+              try:
+                  pulls = json.load(urllib.request.urlopen(req, timeout=30))
+              except Exception as exc:  # no approval can be proven: the policy check stays strict
+                  print(f"::warning::could not read the PR of {os.environ['SHA']}: {exc}", flush=True)
+                  pulls = []
+              approved = any(p.get("merged_at") and "quality-policy-approved" in [l["name"] for l in p.get("labels", [])]
+                             for p in pulls)
+          print(f"approved={'true' if approved else 'false'}")
+          PY
       - name: ./quality ci
         env:
-          QUALITY_POLICY_APPROVED: ${{ contains(github.event.pull_request.labels.*.name, 'quality-policy-approved') }}
+          QUALITY_POLICY_APPROVED: ${{ steps.approval.outputs.approved }}
           BASE_SHA: ${{ steps.base.outputs.sha }}
         run: ./quality ci --base "$BASE_SHA"
       - name: Summary
