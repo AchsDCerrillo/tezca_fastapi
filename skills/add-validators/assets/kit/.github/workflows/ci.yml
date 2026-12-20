@@ -1,0 +1,153 @@
+# managed-by: tezca-quality 1.0.0 (tezca-fastapi add-validators). Protected file: changes need human review.
+name: CI
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, labeled, unlabeled]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+# Least privilege. Nothing here needs write access or secrets except the Sonar job (analysis token only).
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.repository }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  PYTHON_VERSION: "{{PYTHON_VERSION}}"
+  PIP_DISABLE_PIP_VERSION_CHECK: "1"
+
+jobs:
+  quality:
+    name: quality (ruff, mypy, architecture, unit tests, coverage, mutation, dependencies, policy)
+    # Never run code from a fork on the persistent self-hosted runner.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: [self-hosted, linux, x64, tezca-quality]
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      pull-requests: read # read the merged PR's labels on push (policy approval)
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # merge-base for diff coverage, changed-scope mutation and the policy check
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: requirements*.txt
+      - name: Install dependencies
+        run: |
+          python -m venv .venv
+          .venv/bin/pip install -r requirements-dev.txt
+      - name: Resolve base commit
+        id: base
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+        run: |
+          base="${PR_BASE:-$PUSH_BEFORE}"
+          if [ -z "$base" ] || [ "$base" = "0000000000000000000000000000000000000000" ]; then base="$(git rev-parse HEAD~1 2>/dev/null || true)"; fi
+          echo "sha=$base" >> "$GITHUB_OUTPUT"
+      - name: Policy approval (quality-policy-approved label)
+        id: approval
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          EVENT: ${{ github.event_name }}
+          PR_LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
+          SHA: ${{ github.sha }}
+        # On a pull request the label is read from the event. On a push to main the event has no PR, so the
+        # label of the merged PR that produced this commit carries the human approval onto main.
+        run: |
+          .venv/bin/python - <<'PY' >> "$GITHUB_OUTPUT"
+          import json, os, urllib.request
+          event = os.environ["EVENT"]
+          approved = False
+          if event == "pull_request":
+              approved = "quality-policy-approved" in json.loads(os.environ.get("PR_LABELS") or "[]")
+          elif event == "push":
+              url = f"{os.environ['GITHUB_API_URL']}/repos/{os.environ['GITHUB_REPOSITORY']}/commits/{os.environ['SHA']}/pulls"
+              req = urllib.request.Request(url, headers={"Authorization": f"Bearer {os.environ['GITHUB_TOKEN']}",
+                                                         "Accept": "application/vnd.github+json"})
+              try:
+                  pulls = json.load(urllib.request.urlopen(req, timeout=30))
+              except Exception as exc:  # no approval can be proven: the policy check stays strict
+                  print(f"::warning::could not read the PR of {os.environ['SHA']}: {exc}", flush=True)
+                  pulls = []
+              approved = any(p.get("merged_at") and "quality-policy-approved" in [l["name"] for l in p.get("labels", [])]
+                             for p in pulls)
+          print(f"approved={'true' if approved else 'false'}")
+          PY
+      - name: ./quality ci
+        env:
+          QUALITY_POLICY_APPROVED: ${{ steps.approval.outputs.approved }}
+          BASE_SHA: ${{ steps.base.outputs.sha }}
+        run: ./quality ci --base "$BASE_SHA"
+      - name: Summary
+        if: always()
+        run: |
+          .venv/bin/python - <<'PY' >> "$GITHUB_STEP_SUMMARY" || echo "No quality report was produced." >> "$GITHUB_STEP_SUMMARY"
+          import json
+          data = json.load(open("quality-reports/results.json"))
+          print(f"## tezca-quality: {data['status']} (commit {data['commit'][:12]}, base {(data['base'] or 'none')[:12]})")
+          print("| step | status | blocking | evidence |\n|---|---|---|---|")
+          for s in data["steps"]:
+              ev = (s["evidence"] or "").splitlines()[-1:] or [""]
+              print(f"| {s['id']} | {s['status']} | {s['blocking']} | {ev[0][:120]} |")
+          PY
+      - name: Upload reports
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: quality-reports-${{ github.sha }}
+          path: quality-reports/
+          retention-days: 14
+          if-no-files-found: warn
+
+  # The single required check. It fails if any job it depends on failed, was cancelled or was skipped
+  # unexpectedly, so a skipped validator can never look green.
+  quality-gate:
+    name: quality-gate
+    if: always()
+    needs: [quality]
+    runs-on: [self-hosted, linux, x64, tezca-quality]
+    timeout-minutes: 5
+    steps:
+      - name: Check results
+        env:
+          RESULT: ${{ needs.quality.result }}
+        run: |
+          echo "quality: $RESULT"
+          [ "$RESULT" = "success" ] || { echo "::error::quality job result is '$RESULT'"; exit 1; }
+
+  # SonarQube Community analyses main only (no pull request analysis in Community Build).
+  # Enable by setting the repository variable SONAR_ENABLED=true once the project, gate, profile,
+  # SONAR_TOKEN secret and SONAR_HOST_URL variable are provisioned by an admin.
+  sonar:
+    name: sonar (main)
+    needs: [quality]
+    if: always() && github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.SONAR_ENABLED == 'true' && needs.quality.result != 'skipped'
+    runs-on: [self-hosted, linux, x64, tezca-quality]
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: quality-reports-${{ github.sha }}
+          path: quality-reports/
+      - name: SonarQube scan (waits for the quality gate)
+        uses: SonarSource/sonarqube-scan-action@70bad232163b09d998ea0707ee80c0ec80798c16 # v8.5.1
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+          SONAR_HOST_URL: ${{ vars.SONAR_HOST_URL }}
+        with:
+          args: >
+            -Dsonar.qualitygate.wait=true
+            -Dsonar.qualitygate.timeout=600

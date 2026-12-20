@@ -49,7 +49,7 @@ Core classes are the project's adapters to the outside world. Each one is writte
    - an `lru_cache` getter.
 
    Tell the user which docs you based it on.
-6. **Verify:** `pip install -r requirements.txt`, then `python -c "from app.core.<x> import get_<x>"`, then `python -c "import main"`.
+6. **Verify:** `pip install -r requirements.txt`, then `python -c "from app.core.<x> import get_<x>"`, then `python -c "import main"`, then `./quality check` if the project has the gate (fix findings with the `validate-quality` skill). A new SDK may need adding to `external_sdks` in `quality.toml` so FAST-ARCH-010 keeps it out of services and routers; that file is protected, so propose the change to the user instead of making it.
 7. **Report:**
    - files changed;
    - new env keys the user must fill in;

@@ -9,6 +9,7 @@ This skill orchestrates the layer skills in the right order, so that a feature a
 
 **Read first:** in `${CLAUDE_PLUGIN_ROOT}/references/` (`../../references/` from this skill's base directory):
 - `architecture.md`: tree, call graph, naming;
+- `quality.md`: the rule ids (FAST-ARCH-xxx) and gates the finished feature must pass;
 - then, as you reach each layer, `models.md`, `dao.md`, `migrations.md`, `datasource.md`, `repository.md`, `service.md`, `router.md`, `testing.md`, and `background_jobs.md` if jobs are involved.
 
 The `work-*` skills in `${CLAUDE_PLUGIN_ROOT}/skills/` hold the per-layer workflows. Follow their steps for each layer, but merge their questions into the single round below so the user isn't interrogated six times.
@@ -51,14 +52,15 @@ Each layer depends on the one before it, so build in this order:
 6. **Router** (`work-service`): `<feature>_router.py`, registered in `app/app_router.py`.
 7. **Jobs** (only if needed): `<feature>_jobs.py` per `background_jobs.md`. For ARQ, run `add-core` with `integrations/arq.md` first if `app/core/jobs.py` is missing, then register the job in `worker.py`.
 8. **Migration** (`work-dao` step 3): autogenerate → review checklist → show the user → apply if approved.
-9. **Tests** (`work-tests`): `tests/<feature path>/` with `test_<feature>_dao.py`, `test_<feature>_service.py` and `test_<feature>_api.py`, per `testing.md`. Cover every endpoint's happy path and each error status, and every business rule in the service tests.
+9. **Tests** (`work-tests`): `tests/<feature path>/` with `test_<feature>_dao.py`, `test_<feature>_service.py`, `test_<feature>_router.py` (router mapping with the service mocked, no DB) and `test_<feature>_api.py` (integration), per `testing.md`. Cover every endpoint's happy path and each error status, every business rule in the service tests, and the boundaries of each rule, so the diff-coverage and mutation gates pass with unit tests alone.
 
 Also create `app/<feature>/__init__.py` (and `__init__.py` in any new parent folders).
 
 ## Step 4: Verify
 ```bash
-make format && make lint typecheck        # ruff + mypy must be clean
-pytest tests/<feature path> -q            # needs Docker (testcontainers) or TEST_DATABASE_* env vars
+./quality fix                             # explicit format of the new files
+./quality check                           # the quality gate: lint, types, FAST-ARCH rules, unit tests, diff coverage, mutation, policy
+pytest tests/<feature path> -q            # integration level too: needs Docker (testcontainers) or TEST_DATABASE_* env vars
 python -c "import main; print([p for p in sorted(main.app.openapi()['paths']) if '<prefix>' in p])"
 ```
 If the DB and app are running (`docker compose up --build` applies migrations automatically through the `migrate` service), exercise the main endpoints with curl:
@@ -67,11 +69,11 @@ If the DB and app are running (`docker compose up --build` applies migrations au
 - list;
 - one error case (404 or 409).
 
-Fix failures before reporting.
+Fix failures before reporting, following the `validate-quality` skill (and `validate-tests` for coverage or mutation findings): fix the code or the tests, never the gate, at most two correction rounds. Projects without `./quality` fall back to `make format && make lint typecheck`; offer `add-validators`.
 
 ## Step 5: Report
 - **Files:** a tree of the files created and changed (marking what was pre-existing and kept).
 - **Endpoints:** a table of `METHOD path → status`.
 - **Migration:** the migration file, and whether it was applied.
-- **Quality checks:** test results (counts, pass/fail) and lint/type-check status.
+- **Quality checks:** the `./quality check` result per step (diff coverage %, mutation score and survivors, test counts), the integration test run, and anything still failing with its rule id.
 - **Follow-ups:** what's left, e.g. scaffolded 501 methods to fill with `work-service`, or env keys to set.

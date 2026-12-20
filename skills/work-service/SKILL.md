@@ -56,7 +56,7 @@ For every repository method the scenario needs that doesn't exist, create it thr
    - In `test_<feature>_api.py`, the happy path plus each error status, asserting the body's `code`.
 
 ## Step 4: Verify
-- **Format, lint, types and tests:** `make format && make lint typecheck`, then `pytest tests/<feature path> -q`. Fix failures before reporting.
+- **Quality gate:** `./quality fix`, then `./quality check` (lint, types, FAST-ARCH rules, unit tests, coverage of the changed lines, mutation). Fix failures with the `validate-quality` skill, at most two correction rounds, never by editing the gate. Then `pytest tests/<feature path> -q` for the integration level. Without `./quality`, use `make format && make lint typecheck`.
 - **Import check:** `python -c "import main"`.
 - **Route check:** `python -c "import main; print(sorted(main.app.openapi()['paths']))"` (use the OpenAPI paths: on recent FastAPI versions, `app.routes` holds included routers rather than flattened routes). The new route must appear.
 - **Runtime check:** if the app and DB are running, curl the endpoint once for the happy path and once for one error case, and show the responses.
@@ -66,4 +66,4 @@ For every repository method the scenario needs that doesn't exist, create it thr
 - the service method and the repositories/core classes it uses;
 - new or changed models;
 - lower-layer methods that were created along the way;
-- tests added, and the result of the run.
+- tests added (unit: service, router mapping; integration: API), and the `./quality check` result per step.

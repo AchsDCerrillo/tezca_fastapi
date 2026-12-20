@@ -1,6 +1,6 @@
 ---
 name: start-fast-api
-description: Scaffold a new production-ready FastAPI project (or bring an existing one up to standard) using the Tezca layered architecture - app/core (pydantic-settings config, async SQLAlchemy engine, base models, domain exceptions + one JSON error format, JSON logging, request-id middleware), app/app_router.py, a pytest harness (testcontainers Postgres, rollback per test), ruff + mypy + pre-commit + Makefile, GitHub Actions CI/CD (lint + tests on every PR; on each published release - tests, Docker build, push to Docker Hub/GHCR/ECR/any registry, and the new image tag committed into docker-compose.<env>.yml), Alembic migrations in sql/, Dockerfile, docker-compose with an automatic migrate step, .env files and a README with build/push commands. PostgreSQL by default; MySQL/SQLite on request; optional integrations (S3, R2, CloudFront, Redis, Stripe/payments, JWT security, Cognito, Secrets Manager, SES). Use this skill whenever the user wants to start, bootstrap, init, create or set up a FastAPI / Python API / backend project, asks for "the base project", "project skeleton", "core folder", or wants Docker + Alembic + config added to a FastAPI repo that lacks them - even if they don't say "scaffold".
+description: Scaffold a new production-ready FastAPI project (or bring an existing one up to standard) using the Tezca layered architecture - app/core (pydantic-settings config, async SQLAlchemy engine, base models, domain exceptions + one JSON error format, JSON logging, request-id middleware), app/app_router.py, a pytest harness (testcontainers Postgres, rollback per test), ruff + mypy + pre-commit + Makefile, the tezca-quality gate enabled by default (./quality wrapper with architecture rules by id, unit tests without Docker, diff coverage, mutation testing, policy checks, agent and git hooks, CI on the tezca-quality runner, weekly audit, Dependabot, SonarQube config), GitHub Actions releases (on each published release - verify the SHA passed the gate, Docker build, push to Docker Hub/GHCR/ECR/any registry, and the new image tag committed into docker-compose.<env>.yml), Alembic migrations in sql/, Dockerfile, docker-compose with an automatic migrate step, .env files and a README with build/push commands. PostgreSQL by default; MySQL/SQLite on request; optional integrations (S3, R2, CloudFront, Redis, Stripe/payments, JWT security, Cognito, Secrets Manager, SES). Use this skill whenever the user wants to start, bootstrap, init, create or set up a FastAPI / Python API / backend project, asks for "the base project", "project skeleton", "core folder", or wants Docker + Alembic + config added to a FastAPI repo that lacks them - even if they don't say "scaffold".
 ---
 
 # start-fast-api
@@ -11,7 +11,8 @@ Creates the foundation every other Tezca skill builds on. Once this skill has ru
 - **Shared conventions:** `${CLAUDE_PLUGIN_ROOT}/references/`. This is `../../references/` relative to this skill's base directory. Read `architecture.md` before you start; it defines the tree you are about to create.
 - **File templates:** `assets/templates/` in this skill. Copy them verbatim, then replace the `{{PLACEHOLDERS}}`.
 - **Database-specific values:** `references/databases.md` in this skill.
-- **CI/CD (workflows, registry login blocks, release flow):** `references/ci.md` in this skill.
+- **CI/CD (release flow, registry login blocks):** `references/ci.md` in this skill.
+- **Quality gate:** `quality.md` in `${CLAUDE_PLUGIN_ROOT}/references/`, and the installer `${CLAUDE_PLUGIN_ROOT}/skills/add-validators/scripts/install_validators.py`. New projects get the validators by default through that installer, the same code path existing projects use, so CI, hooks and quality config are never duplicated in this skill's templates.
 - **Integration recipes:** `${CLAUDE_PLUGIN_ROOT}/references/integrations/*.md`.
 
 ## Step 1: Inspect the target directory
@@ -41,6 +42,11 @@ Ask in **one** message, grouped. Offer the default for each question so the user
    - whether the tag convention `-dev`/`-st` → dev, otherwise prod, fits, or which environments they use.
 6. **Python version** for the Docker image, CI and tooling (default `3.13`).
 7. **Global API prefix** (default none; e.g. `/api/v1`).
+8. **Quality gate** (on by default; see `quality.md`):
+   - agent hooks for Claude Code and/or Codex: a Stop hook that runs `./quality check` after code changes, with at most two correction rounds (default: Claude Code);
+   - git hooks through pre-commit: quick checks on commit, the full check before push (default yes);
+   - the GitHub user or team that reviews quality-policy changes (CODEOWNERS);
+   - the SonarQube project key (default: the project slug).
 
 ## Step 3: Generate the files
 
@@ -55,7 +61,7 @@ Copy every file under `assets/templates/` to the project, keeping relative paths
 ```
 main.py  alembic.ini  requirements.txt  requirements-dev.txt  pyproject.toml  Makefile
 Dockerfile  docker-compose.yml  README.md  .env.example  .gitignore  .dockerignore
-.pre-commit-config.yaml  .github/workflows/ci.yml  .github/workflows/release.yml (skip if declined)
+.pre-commit-config.yaml  .github/workflows/release.yml (skip if declined)
 docker-compose.prod.yml  docker-compose.dev.yml (deployment compose files the release updates)
 scripts/entrypoint.sh
 app/__init__.py (create empty)  app/app_router.py
@@ -69,7 +75,7 @@ Then:
 - **CI/CD:** follow `references/ci.md`.
   - In `release.yml`, replace the `# {{REGISTRY_LOGIN_STEPS}}` line with the chosen registry's login block.
   - Set `IMAGE_REPOSITORY` everywhere: `release.yml`, `docker-compose.{prod,dev}.yml`, README.
-  - Adapt the `ci.yml` database service if the database isn't Postgres.
+  - Adapt the `integration.yml` database service (installed with the quality gate) if the database isn't Postgres.
   - Add or remove environments if the user's tag convention differs.
   - Keep the `# release-image` markers in the deployment compose files; the release job rewrites only those lines.
   - If the user declined the release pipeline, skip `release.yml` and the deployment compose files.
@@ -87,6 +93,13 @@ Then:
 | GHCR | `ghcr.io/<org>/<slug>` | `echo $GITHUB_TOKEN \| docker login ghcr.io -u <user> --password-stdin` | none (uses the workflow's `GITHUB_TOKEN`) |
 | Other | `<host>/<path>/<slug>` | `docker login <host>` | `REGISTRY_USERNAME`, `REGISTRY_PASSWORD` |
 
+- **Quality gate (default on):** after the files above exist, `git init` if needed and run the validator installer, so the project starts with the same gate as every other Tezca repo:
+  ```bash
+  python3 ${CLAUDE_PLUGIN_ROOT}/skills/add-validators/scripts/install_validators.py --project-dir . \
+    --python-version <PYTHON_VERSION> --sonar-key <PROJECT_SLUG> --codeowners <owner> \
+    --agent-hooks claude --git-hooks --check-idempotent
+  ```
+  It adds `./quality`, `tools/quality/`, `quality.toml`, `ci.yml`, `weekly.yml`, `integration.yml`, `dependabot.yml`, `sonar-project.properties`, CODEOWNERS, the `AGENTS.md` block, the hooks, and merges the quality settings into `pyproject.toml`, `requirements-dev.txt`, `Makefile`, `.gitignore` and `.pre-commit-config.yaml`. Use the answers from Step 2 for the options (drop `--agent-hooks`/`--git-hooks` if declined, drop `--codeowners` if no owner was given). Never edit the generated quality files to make a check pass.
 - **Integrations:** for each chosen one, follow the `add-core` workflow (read `${CLAUDE_PLUGIN_ROOT}/skills/add-core/SKILL.md` and the matching integration reference). That workflow adds the core class, the settings, the env keys, the requirements, any compose service, and lifespan cleanup. Fill `INTEGRATIONS_LIST` in the README.
 
 ### Why these choices (so you can explain them, or adapt when asked)
@@ -95,20 +108,24 @@ Then:
 - **The `migrate` compose service:** it runs `alembic upgrade head` from the same image before `api` starts (`service_completed_successfully`). Every `docker compose up --build` therefore applies new migrations automatically. `RUN_MIGRATIONS=true` does the same for single-container deploys.
 - **The `.dockerignore` excludes `.env.*`:** secrets never get baked into images; compose and the runtime inject them.
 - **Domain exceptions + `error_handlers.py`:** services raise `NotFoundError`/`ConflictError`/…, never HTTP types, so the same logic runs from routes, jobs and scripts. Every error reaches clients as `{"detail", "code", "request_id"}`.
-- **Tests run the Alembic migrations** against a throwaway Postgres (testcontainers locally, a service container in CI), so a broken migration fails the build. Each test runs in a rolled-back transaction.
-- **Release pipeline:** `release.yml` reuses `ci.yml` (`workflow_call`), so no image is published without passing lint and tests. The compose file in git records which image each environment should run; deploying is `pull && up -d` on the server, with migrations applied by the `migrate` service.
+- **Two test levels:** unit tests (DAO, service, router mapping) need no database and are what the quality gate runs everywhere; API tests run the Alembic migrations against a throwaway Postgres (testcontainers locally, the optional `integration.yml` in CI), so a broken migration still has a test. A test that uses `db_session`/`client` is marked `integration` automatically; each runs in a rolled-back transaction.
+- **Quality gate by default:** conventions only hold if something checks them. `./quality check` turns the architecture into rule ids (FAST-ARCH-xxx) and adds coverage of changed lines and mutation testing, locally (agent Stop hook, pre-push) and in CI, where `quality-gate` is the required check.
+- **Release pipeline:** `release.yml` refuses to publish a commit that isn't on `main` or didn't pass `quality-gate`, then builds on GitHub-hosted runners without repeating the test battery. The compose file in git records which image each environment should run; deploying is `pull && up -d` on the server, with migrations applied by the `migrate` service.
 - **`session_scope()`** is the unit of work for code outside HTTP (see `${CLAUDE_PLUGIN_ROOT}/references/background_jobs.md`).
 - **`model_registry.py`:** Alembic only sees models whose modules are imported, and this file is where they are imported.
 
 ## Step 4: Verify
 
 ```bash
-python -m venv .venv && . .venv/bin/activate && make install     # dev deps + pre-commit hook
-make format && make lint typecheck                                 # must be clean
-make test                                                          # needs Docker (testcontainers)
+python -m venv .venv && . .venv/bin/activate && make install     # dev deps + pre-commit (commit + push hooks)
+./quality fix                                                      # explicit format of the generated files
+git add -A && git commit -m "Initial Tezca FastAPI scaffold"       # the gate diffs against main
+./quality check                                                    # must pass: lint, types, architecture, unit tests, coverage, policy
+./quality weekly                                                   # baseline of the whole project (global coverage, full mutation run)
+make test                                                          # integration tests too; needs Docker (testcontainers)
 python -c "import main; print('import ok')"
 ```
-If the project isn't a git repository yet, offer to run `git init` before `make install`; pre-commit needs one. pre-commit only checks files git knows about, so stage the files (`git add -A`) before `pre-commit run --all-files`.
+The project needs to be a git repository (diff coverage, policy and hooks use git); ask before running `git init` or committing. pre-commit only checks files git knows about. If `./quality check` fails on generated code, fix the code (use the `validate-quality` skill); never the gate.
 If Docker is running, and only with the user's go-ahead, because it starts containers:
 ```bash
 docker compose up --build -d && sleep 5 && curl -s localhost:8000/health && curl -s localhost:8000/health/db
@@ -120,8 +137,9 @@ Fix anything that fails before reporting.
 Finish with:
 - the tree of created and modified files;
 - which integrations were added;
-- the lint, type-check and test results;
+- the `./quality check` result per step (and the weekly baseline: global coverage, mutation score), from `quality-reports/results.json`;
+- the quality-gate checklist from the add-validators skill's report step: runner registration, SonarQube provisioning, branch/tag rulesets, Dependabot security updates (pending manual steps, not done);
 - the commands to run next (`make run`, `make up`, `make test`, first migration);
 - the CI/CD checklist from `references/ci.md`: secrets to create (Docker Hub token, `AWS_ROLE_ARN`, `RELEASE_BOT_TOKEN` if the branch is protected) and how to ship (`gh release create v0.1.0 --generate-notes`).
 
-Suggest the natural next step: `/tezca-fastapi:add-new-feature` to create the first feature (it comes with tests).
+Suggest the natural next step: `/tezca-fastapi:add-new-feature` to create the first feature (it comes with tests and finishes with `./quality check`).

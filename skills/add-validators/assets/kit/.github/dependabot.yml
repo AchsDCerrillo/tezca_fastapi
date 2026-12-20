@@ -1,0 +1,25 @@
+# managed-by: tezca-quality 1.0.0 (tezca-fastapi add-validators). Protected file: changes need human review.
+# Weekly version updates. Security updates and alerts are separate GitHub settings (enable them in the
+# repository's Security settings); they are not limited to this schedule. Nothing is auto-merged: every
+# update goes through CI like any other pull request.
+version: 2
+updates:
+  - package-ecosystem: pip
+    directory: "/"
+    schedule:
+      interval: weekly
+      day: monday
+      time: "06:00"
+      timezone: America/Mexico_City
+    open-pull-requests-limit: 5
+    groups:
+      quality-tools:
+        patterns: ["ruff", "mypy", "pytest*", "import-linter", "mutmut", "coverage", "pre-commit"]
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule:
+      interval: weekly
+      day: monday
+      time: "06:00"
+      timezone: America/Mexico_City
+    open-pull-requests-limit: 5

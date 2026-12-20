@@ -1,0 +1,22 @@
+# managed-by: tezca-quality 1.0.0 (tezca-fastapi add-validators).
+# Quality policy needs a human review. CODEOWNERS only blocks merges when a branch ruleset requires
+# code owner review; see the add-validators report for the protection checklist.
+/quality                      {{CODEOWNERS}}
+/quality.toml                 {{CODEOWNERS}}
+/quality-baseline.json        {{CODEOWNERS}}
+/tools/quality/               {{CODEOWNERS}}
+/.github/                     {{CODEOWNERS}}
+/sonar-project.properties     {{CODEOWNERS}}
+/.pre-commit-config.yaml      {{CODEOWNERS}}
+/pyproject.toml               {{CODEOWNERS}}
+/tests/conftest.py            {{CODEOWNERS}}
+/.claude/settings.json        {{CODEOWNERS}}
+/.codex/                      {{CODEOWNERS}}
+/ruff.toml                    {{CODEOWNERS}}
+/.ruff.toml                   {{CODEOWNERS}}
+/mypy.ini                     {{CODEOWNERS}}
+/pytest.ini                   {{CODEOWNERS}}
+/setup.cfg                    {{CODEOWNERS}}
+/tox.ini                      {{CODEOWNERS}}
+/.coveragerc                  {{CODEOWNERS}}
+/.importlinter                {{CODEOWNERS}}

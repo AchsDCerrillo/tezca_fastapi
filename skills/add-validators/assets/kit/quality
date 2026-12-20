@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# tezca-quality wrapper (managed by tezca-fastapi add-validators; do not edit by hand).
+# Usage: ./quality <quick|architecture|test|coverage|mutation|snapshots|dependencies|policy|check|ci|weekly|fix|baseline|version> [options]
+# Runs from any subfolder: the project root is the folder that holds this file.
+set -euo pipefail
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PY="${QUALITY_PYTHON:-}"
+if [ -z "$PY" ]; then
+  if [ -n "${VIRTUAL_ENV:-}" ] && [ -x "$VIRTUAL_ENV/bin/python" ]; then PY="$VIRTUAL_ENV/bin/python"
+  elif [ -x "$ROOT/.venv/bin/python" ]; then PY="$ROOT/.venv/bin/python"
+  elif command -v python3 >/dev/null 2>&1; then PY="$(command -v python3)"
+  else echo "quality: no python found (set QUALITY_PYTHON or create .venv)" >&2; exit 2
+  fi
+fi
+cd "$ROOT"
+exec "$PY" -I "$ROOT/tools/quality/cli.py" --root "$ROOT" "$@"

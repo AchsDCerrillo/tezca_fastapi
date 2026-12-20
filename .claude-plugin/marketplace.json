@@ -9,8 +9,8 @@
     {
       "name": "tezca-fastapi",
       "source": "./",
-      "description": "FastAPI layered-architecture scaffolding: start-fast-api, add-new-feature, add-core, work-dao, work-datastore, work-repository, work-service.",
-      "version": "0.2.0"
+      "description": "FastAPI layered-architecture scaffolding with an enforced quality gate: start-fast-api, add-new-feature, add-core, work-dao, work-datastore, work-repository, work-service, work-tests, add-validators, validate-quality, validate-tests.",
+      "version": "0.3.0"
     }
   ]
 }
