@@ -67,7 +67,7 @@ Claude keeps its downloaded copy under `~/.claude/plugins/`, but the plugin is o
 
 Remove it: `claude plugin uninstall tezca-fastapi@tezca-fastapi-marketplace --scope project`.
 
-After new plugin versions are pushed: `/plugin marketplace update tezca-fastapi-marketplace`.
+To get a newer version later, see [Update](#update).
 
 During local development of the plugin itself:
 
@@ -113,7 +113,45 @@ How the script avoids breaking existing setups:
 - **No config edits:** the script never edits agent config files itself (settings, `opencode.json`, `AGENTS.md`, …). `claude-plugin` goes through Claude's own `claude plugin` CLI, which merges its entries into your settings and keeps everything else.
 - **Marketplace source:** by default this is the repo's `origin` remote (or this folder if there is none); override it with `--marketplace-source`. Uninstalling the Claude plugin keeps the marketplace entry; remove it with `claude plugin marketplace remove tezca-fastapi-marketplace`.
 
-Re-run the script after pulling plugin updates.
+To get a newer version later, see [Update](#update).
+
+## Update
+
+### Claude Code (plugin)
+
+Refresh the marketplace first, then update the plugin. Run both from the project's root folder if you installed at project or local level:
+
+```bash
+claude plugin marketplace update tezca-fastapi-marketplace
+claude plugin update tezca-fastapi@tezca-fastapi-marketplace --scope project   # or: user, local
+```
+
+Then restart Claude Code and check the version with `claude plugin list`.
+
+- **Both commands are needed.** The first only refreshes the catalog; without it, the second reports that you already have the latest version.
+- **Use the scope you installed with.** `claude plugin list` shows it. Each project with its own install is updated separately, and so is each teammate's machine.
+- **Automatic updates:** in Claude Code, open `/plugin`, go to **Marketplaces**, select `tezca-fastapi-marketplace` and enable auto-update. The repository is private, so this also needs the token described in [Install](#install).
+
+### Other agents (installer script)
+
+Pull the repository and run the script again with the same options you installed with:
+
+```bash
+git -C ~/tezca_fastapi pull
+~/tezca_fastapi/install-skills.sh --scope project --agents codex,cursor --project-dir ~/code/my-api
+```
+
+This replaces the installed `tezca-*` skill folders. It does not update an installed Claude Code plugin (`claude-plugin`): use the commands above for that.
+
+### Quality gate in your projects
+
+Updating the plugin does not change projects that already have the quality gate. To bring one up to date, run this in the project:
+
+```
+/tezca-fastapi:add-validators
+```
+
+It shows the changes before applying them. `quality.toml` is never overwritten, and files your team has edited are reported as conflicts instead of being replaced.
 
 ## Skills
 
