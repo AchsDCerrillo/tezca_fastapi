@@ -85,7 +85,7 @@ git clone https://github.com/AchsDCerrillo/tezca_fastapi.git ~/tezca_fastapi
 #### Installer details (Claude plugin + Codex, OpenCode, Gemini CLI, Antigravity, Copilot, Cursor)
 
 `install-skills.sh` installs everything in one go:
-- **Claude Code:** `claude-plugin` installs this repo as a real plugin through the Claude marketplace. It runs `claude plugin marketplace add/update` and then `claude plugin install --scope project|user`.
+- **Claude Code:** `claude-plugin` installs this repo as a real plugin through the Claude marketplace. It runs `claude plugin marketplace add/update` and then `claude plugin install` and `claude plugin update` with `--scope project|user`.
 - **Other agents:** the skills are copied as standalone [Agent Skills](https://agentskills.io) folders.
 
 ```bash
@@ -132,7 +132,7 @@ Then restart Claude Code and check the version with `claude plugin list`.
 - **Use the scope you installed with.** `claude plugin list` shows it. Each project with its own install is updated separately, and so is each teammate's machine.
 - **Automatic updates:** in Claude Code, open `/plugin`, go to **Marketplaces**, select `tezca-fastapi-marketplace` and enable auto-update. The repository is private, so this also needs the token described in [Install](#install).
 
-### Other agents (installer script)
+### Installer script (any agent)
 
 Pull the repository and run the script again with the same options you installed with:
 
@@ -141,7 +141,7 @@ git -C ~/tezca_fastapi pull
 ~/tezca_fastapi/install-skills.sh --scope project --agents codex,cursor --project-dir ~/code/my-api
 ```
 
-This replaces the installed `tezca-*` skill folders. It does not update an installed Claude Code plugin (`claude-plugin`): use the commands above for that.
+This replaces the installed `tezca-*` skill folders. With `claude-plugin` in `--agents`, it also runs the two Claude Code commands above.
 
 ### Quality gate in your projects
 

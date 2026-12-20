@@ -192,13 +192,15 @@ claude_plugin() {
   fi
   if claude plugin marketplace list 2>/dev/null | grep -q "$MARKETPLACE_NAME"; then
     (cd "$cwd" && run claude plugin marketplace update "$MARKETPLACE_NAME") \
-      || warn "Could not update marketplace $MARKETPLACE_NAME; installing from the version already fetched."
+      || warn "Could not update marketplace $MARKETPLACE_NAME; using the version already fetched, which may be outdated."
   else
     (cd "$cwd" && run claude plugin marketplace add "$MARKETPLACE_SOURCE" --scope "$scope") \
       || die "claude plugin marketplace add failed for $MARKETPLACE_SOURCE"
   fi
   (cd "$cwd" && run claude plugin install "$PLUGIN_ID" --scope "$scope") || die "claude plugin install failed."
-  ok "Claude plugin $PLUGIN_ID installed ($scope). Use /tezca-fastapi:start-fast-api etc."
+  # `install` leaves an already installed plugin on its old version; `update` moves it to the latest.
+  (cd "$cwd" && run claude plugin update "$PLUGIN_ID" --scope "$scope") || die "claude plugin update failed."
+  ok "Claude plugin $PLUGIN_ID installed and up to date ($scope). Use /tezca-fastapi:start-fast-api etc."
 }
 
 SKILLS=""
